@@ -382,3 +382,39 @@ async fn push_subscriptions_only_for_browser_push_services() {
     assert_eq!(sub("https://fcm.googleapis.com/fcm/send/abc").await.unwrap().status(), StatusCode::OK);
     assert_eq!(sub("https://internal.example/hook").await.unwrap().status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn devices_can_be_listed_paused_and_removed() {
+    let Some(h) = Harness::new(10_000, 0).await else { return };
+    let ep = "https://fcm.googleapis.com/fcm/send/devtest";
+    let r = h.http.post(format!("{}/api/push/subscriptions", h.api)).header("cookie", format!("session={TOKEN}")).json(&json!({ "endpoint": ep, "label": "Firefox on macOS\n" })).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let list: Vec<Value> = h.http.get(format!("{}/api/push/subscriptions", h.api)).header("cookie", format!("session={TOKEN}")).send().await.unwrap().json().await.unwrap();
+    let dev = list.iter().find(|d| d["endpoint"] == ep).unwrap();
+    assert_eq!(dev["label"], "Firefox on macOS");
+    let id = dev["id"].as_str().unwrap();
+    let r = h.http.patch(format!("{}/api/push/subscriptions/{id}", h.api)).header("cookie", format!("session={TOKEN}")).json(&json!({ "paused": true })).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let paused: bool = sqlx::query_scalar("SELECT paused FROM push_subscriptions WHERE endpoint = $1").bind(ep).fetch_one(&h.state.db).await.unwrap();
+    assert!(paused);
+    let r = h.http.delete(format!("{}/api/push/subscriptions/{id}", h.api)).header("cookie", format!("session={TOKEN}")).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM push_subscriptions WHERE endpoint = $1").bind(ep).fetch_one(&h.state.db).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn snooze_brings_back_what_was_just_sent() {
+    let Some(h) = Harness::new(10_000, 0).await else { return };
+    let id = Uuid::new_v4();
+    assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
+    assert_eq!(remind(&h, id, Some(chrono::Utc::now().timestamp_millis() - 1000)).await, StatusCode::OK);
+    crate::reminders::send_due(&h.state).await.unwrap();
+    assert!(pending(&h).await.is_empty());
+    let later = chrono::Utc::now().timestamp_millis() + 3_600_000;
+    let r = h.http.post(format!("{}/api/reminders/snooze", h.api)).header("cookie", format!("session={TOKEN}")).json(&json!({ "until": later })).send().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let p = pending(&h).await;
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0]["fire_at"], later);
+}

@@ -41,7 +41,40 @@ export type List = {
   created: number;
 };
 
-export type Content = Task | List;
+/** Settings that follow the account to every device. One record of them, encrypted like the rest. */
+export type Prefs = {
+  type: "prefs";
+  /** Where new tasks go when you're not in a list: "" for the Inbox, or a list's id. */
+  defaultList: string;
+  /** 1 for Monday, 0 for Sunday. */
+  weekStart: 0 | 1;
+  clock: "auto" | "12" | "24";
+  /** Finished tasks stay in their list until the end of the day, or leave right away. */
+  logbookAfter: "day" | "now";
+  showTags: boolean;
+  /** For new tasks given a time: minutes before to remind, or null for none. */
+  remindDefault: number | null;
+  /** When a dated task with no time is reminded, or null for not at all. */
+  dateOnlyTime: string | null;
+  quiet: { on: boolean; from: string; to: string };
+  /** Snooze buttons on a reminder, in minutes; 1440 means tomorrow morning. */
+  snooze: number[];
+};
+
+export const DEFAULT_PREFS: Prefs = {
+  type: "prefs",
+  defaultList: "",
+  weekStart: 1,
+  clock: "auto",
+  logbookAfter: "day",
+  showTags: true,
+  remindDefault: null,
+  dateOnlyTime: "09:00",
+  quiet: { on: false, from: "23:00", to: "07:00" },
+  snooze: [60, 1440],
+};
+
+export type Content = Task | List | Prefs;
 
 export type Entry<T extends Content = Content> = { id: string; version: number; data: T };
 
@@ -59,6 +92,10 @@ export function normalize(v: unknown): Content | null {
       created: typeof v.created === "number" ? v.created : 0,
       ...v,
     } as List;
+  }
+  if (v.type === "prefs") {
+    const q = isObject(v.quiet) ? v.quiet : {};
+    return { ...DEFAULT_PREFS, ...v, quiet: { ...DEFAULT_PREFS.quiet, ...q } } as Prefs;
   }
   if (v.type === "task" && typeof v.title === "string") {
     const p = v.priority;

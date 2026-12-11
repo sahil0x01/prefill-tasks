@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { addDays, parseDay, shortDate, timeLabel } from "./dates";
+import { addDays, parseDay, shortDate, startOfWeek, timeLabel } from "./dates";
 import { Tick } from "./pixels";
 import { TaskRow, type RowContext } from "./TaskRow";
 import type { Entry, List, Task } from "./types";
@@ -106,13 +106,13 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-/** A year, one square a day, Monday at the top. */
+/** A year, one square a day, the first day of the week at the top. */
 function YearGrid({ year, days }: { year: string; days: Map<string, number> }) {
   const weeks = useMemo(() => {
     const first = `${year}-01-01`;
-    const start = addDays(first, -((parseDay(first).getDay() + 6) % 7));
+    const start = startOfWeek(first);
     const out: { key: string; n: number; out: boolean }[][] = [];
-    for (let w = 0; w < 53; w++) {
+    for (let w = 0; addDays(start, w * 7) <= `${year}-12-31`; w++) {
       const col = [];
       for (let d = 0; d < 7; d++) {
         const key = addDays(start, w * 7 + d);

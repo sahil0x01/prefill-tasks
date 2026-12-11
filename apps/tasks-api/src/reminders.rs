@@ -124,6 +124,13 @@ pub async fn key(State(state): State<AppState>) -> Result<Json<Key>, ApiError> {
 #[derive(Deserialize)]
 pub struct Subscription {
     endpoint: String,
+    /// What the browser calls itself, e.g. "Firefox on macOS". Shown in settings only.
+    #[serde(default)]
+    label: String,
+}
+
+fn clean_label(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string()
 }
 
 #[derive(Serialize)]
@@ -152,9 +159,17 @@ pub async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Json(s
             .map_err(db_error)?;
     }
     // An endpoint belongs to one browser: if another account had it, it moves to this one.
-    sqlx::query("INSERT INTO push_subscriptions (endpoint, user_id) VALUES ($1, $2) ON CONFLICT (endpoint) DO UPDATE SET user_id = $2, created_at = now()")
+    // Re-registering the same browser keeps its pause and history, unless it changed hands.
+    sqlx::query(
+        "INSERT INTO push_subscriptions (endpoint, user_id, label) VALUES ($1, $2, $3)
+         ON CONFLICT (endpoint) DO UPDATE SET label = $3,
+             paused = CASE WHEN push_subscriptions.user_id = $2 THEN push_subscriptions.paused ELSE false END,
+             created_at = CASE WHEN push_subscriptions.user_id = $2 THEN push_subscriptions.created_at ELSE now() END,
+             user_id = $2",
+    )
         .bind(&sub.endpoint)
         .bind(user.id)
+        .bind(clean_label(&sub.label))
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -172,6 +187,106 @@ pub async fn unsubscribe(State(state): State<AppState>, headers: HeaderMap, Quer
     sqlx::query("DELETE FROM push_subscriptions WHERE user_id = $1 AND endpoint = $2")
         .bind(user.id)
         .bind(&q.endpoint)
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(Done { ok: true }))
+}
+
+#[derive(Serialize)]
+pub struct Device {
+    id: Uuid,
+    endpoint: String,
+    label: String,
+    paused: bool,
+    created_at: i64,
+    last_sent_at: Option<i64>,
+}
+
+/// This person's devices that get reminders.
+pub async fn devices(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<Device>>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let rows: Vec<(Uuid, String, String, bool, DateTime<Utc>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        "SELECT id, endpoint, label, paused, created_at, last_sent_at FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at",
+    )
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|(id, endpoint, label, paused, created, sent)| Device { id, endpoint, label, paused, created_at: created.timestamp_millis(), last_sent_at: sent.map(|t| t.timestamp_millis()) })
+            .collect(),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct DevicePatch {
+    paused: bool,
+}
+
+pub async fn pause_device(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>, Json(p): Json<DevicePatch>) -> Result<Json<Done>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let n = sqlx::query("UPDATE push_subscriptions SET paused = $3 WHERE user_id = $1 AND id = $2")
+        .bind(user.id)
+        .bind(id)
+        .bind(p.paused)
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?
+        .rows_affected();
+    if n == 0 {
+        return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
+    }
+    Ok(Json(Done { ok: true }))
+}
+
+pub async fn remove_device(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<Done>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    sqlx::query("DELETE FROM push_subscriptions WHERE user_id = $1 AND id = $2")
+        .bind(user.id)
+        .bind(id)
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(Done { ok: true }))
+}
+
+#[derive(Serialize)]
+pub struct Sent {
+    sent: usize,
+}
+
+/// "Send a test": a push to every device that isn't paused, right now.
+pub async fn test_push(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Sent>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    if !state.limits.writes.allow(&format!("push-test:{}", user.id)) {
+        return Err(ApiError::RATE_LIMITED);
+    }
+    let Some(push) = &state.push else { return Err(ApiError(StatusCode::NOT_FOUND, "push_off")) };
+    let sent = push_user(&state, push, user.id).await.map_err(|e| {
+        tracing::error!(error = %e, "test push failed");
+        ApiError::SERVER
+    })?;
+    Ok(Json(Sent { sent }))
+}
+
+#[derive(Deserialize)]
+pub struct Snooze {
+    /// When to remind again, in ms. The device works it out in its own time zone ("tomorrow").
+    until: i64,
+}
+
+/// A notification's snooze button: everything just sent to this person comes back at `until`.
+pub async fn snooze(State(state): State<AppState>, headers: HeaderMap, Json(s): Json<Snooze>) -> Result<Json<Done>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let at = DateTime::<Utc>::from_timestamp_millis(s.until).ok_or(ApiError(StatusCode::BAD_REQUEST, "bad_time"))?;
+    if at < Utc::now() || at > Utc::now() + chrono::Duration::days(8) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad_time"));
+    }
+    sqlx::query("UPDATE reminders SET fire_at = $2, sent_at = NULL WHERE user_id = $1 AND sent_at > now() - interval '30 minutes'")
+        .bind(user.id)
+        .bind(at)
         .execute(&state.db)
         .await
         .map_err(db_error)?;
@@ -273,21 +388,31 @@ pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
         }
     }
     for user in people.keys() {
-        let endpoints: Vec<String> = sqlx::query_scalar("SELECT endpoint FROM push_subscriptions WHERE user_id = $1")
-            .bind(user)
-            .fetch_all(&state.db)
-            .await?;
-        for endpoint in endpoints {
-            match push.send(&endpoint).await {
-                Ok(true) => {}
-                Ok(false) => {
-                    sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1").bind(&endpoint).execute(&state.db).await?;
-                }
-                Err(e) => tracing::warn!(error = %e, "push failed"),
-            }
-        }
+        push_user(state, push, *user).await?;
     }
     Ok(people.len())
+}
+
+/// Push to each of a person's devices that isn't paused. Returns how many took it.
+async fn push_user(state: &AppState, push: &Push, user: Uuid) -> anyhow::Result<usize> {
+    let endpoints: Vec<String> = sqlx::query_scalar("SELECT endpoint FROM push_subscriptions WHERE user_id = $1 AND NOT paused")
+        .bind(user)
+        .fetch_all(&state.db)
+        .await?;
+    let mut sent = 0;
+    for endpoint in endpoints {
+        match push.send(&endpoint).await {
+            Ok(true) => {
+                sent += 1;
+                sqlx::query("UPDATE push_subscriptions SET last_sent_at = now() WHERE endpoint = $1").bind(&endpoint).execute(&state.db).await?;
+            }
+            Ok(false) => {
+                sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1").bind(&endpoint).execute(&state.db).await?;
+            }
+            Err(e) => tracing::warn!(error = %e, "push failed"),
+        }
+    }
+    Ok(sent)
 }
 
 pub fn spawn_sender(state: AppState) {

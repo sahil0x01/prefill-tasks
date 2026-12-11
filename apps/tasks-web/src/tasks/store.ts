@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, ApiError, errorMessage } from "../api";
 import { vault } from "../crypto/client";
 import { report } from "../report";
-import { normalize, type Content, type Entry, type List, type Task } from "./types";
+import { DEFAULT_PREFS, normalize, type Content, type Entry, type List, type Prefs, type Task } from "./types";
 import { PATTERNS, newTask, type Repeat } from "./types";
 import { dayKey } from "./dates";
 import { nextDue } from "./when";
@@ -219,11 +219,19 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
   const all = [...entries.current.values()];
   const tasks = all.filter((e): e is Entry<Task> => e.data.type === "task");
   const lists = all.filter((e): e is Entry<List> => e.data.type === "list");
+  // One prefs record; if two devices each made one before syncing, the oldest id wins.
+  const prefsEntry = all.filter((e): e is Entry<Prefs> => e.data.type === "prefs").sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+  const prefs = prefsEntry?.data ?? DEFAULT_PREFS;
 
   return {
     ...state,
     tasks,
     lists,
+    prefs,
+    setPrefs: (patch: Partial<Prefs>) => {
+      if (prefsEntry) change<Prefs>(prefsEntry.id, patch);
+      else create({ ...DEFAULT_PREFS, ...patch });
+    },
     retry: () => {
       setState({ status: "loading" });
       pull().then(
@@ -263,6 +271,23 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
       change<Task>(id, { done: done ? Date.now() : null });
     },
     removeTask: remove,
+    /**
+     * Adds what an export file holds, as new records beside what's here: lists by name (an
+     * existing list with the same name is reused), then their tasks. Returns how many tasks.
+     */
+    importAll: (data: { lists: List[]; listIds: string[]; tasks: Task[] }) => {
+      const byName = new Map(lists.map((l) => [l.data.name.trim().toLowerCase(), l.id]));
+      const map = new Map<string, string>();
+      let order = Math.max(0, ...lists.map((l) => l.data.order));
+      data.lists.forEach((l, i) => {
+        const name = l.name.trim().toLowerCase();
+        const id = byName.get(name) ?? create({ ...l, order: ++order, created: l.created || Date.now() });
+        byName.set(name, id);
+        map.set(data.listIds[i], id);
+      });
+      for (const t of data.tasks) create(newTask({ ...t, list: map.get(t.list) ?? "" }));
+      return data.tasks.length;
+    },
     addList: (name: string) => {
       const order = Math.max(0, ...lists.map((l) => l.data.order)) + 1;
       return create({ type: "list", name, pattern: lists.length % PATTERNS.length, order, created: Date.now() });

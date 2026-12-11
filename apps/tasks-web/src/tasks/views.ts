@@ -1,4 +1,4 @@
-import { addDays, dayKey, parseDay, sameDay } from "./dates.ts";
+import { addDays, dayKey, sameDay, startOfWeek } from "./dates.ts";
 import type { Entry, List, Task } from "./types.ts";
 
 export type View =
@@ -186,7 +186,7 @@ export type LogbookView = { groups: DayGroup[]; year: Map<string, number>; doneT
 export function logbook(tasks: Entry<Task>[], day: string, list: string | null = null, days = 30): LogbookView {
   const year = new Map<string, number>();
   const thisYear = day.slice(0, 4);
-  const monday = addDays(day, -((parseDay(day).getDay() + 6) % 7));
+  const monday = startOfWeek(day);
   let doneThisYear = 0;
   let thisWeek = 0;
   const byDay = new Map<string, Entry<Task>[]>();

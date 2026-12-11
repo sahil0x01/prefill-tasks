@@ -18,6 +18,24 @@ export function addDays(key: string, n: number): string {
 }
 
 /** Whole days from `from` to `to` (negative when `to` is earlier). */
+let weekStart = 1;
+/** 1 for weeks that start on Monday, 0 for Sunday. Set from settings. */
+export function setWeekStart(n: number) {
+  weekStart = n === 0 ? 0 : 1;
+}
+export function getWeekStart(): number {
+  return weekStart;
+}
+/** The first day of the week that holds `key`. */
+export function startOfWeek(key: string): string {
+  return addDays(key, -((parseDay(key).getDay() - weekStart + 7) % 7));
+}
+/** One-letter weekday heads in the order the week starts. */
+export function weekdayLetters(): string[] {
+  const all = ["S", "M", "T", "W", "T", "F", "S"];
+  return [...all.slice(weekStart), ...all.slice(0, weekStart)];
+}
+
 export function daysBetween(from: string, to: string): number {
   return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000);
 }
@@ -62,6 +80,10 @@ export function timeLabel(time: string, h24 = uses24h()): string {
 }
 
 let clock: boolean | undefined;
+/** The clock chosen in settings; "auto" goes back to the device's own. */
+export function setClock(c: "auto" | "12" | "24") {
+  clock = c === "auto" ? undefined : c === "24";
+}
 export function uses24h(): boolean {
   if (clock === undefined) {
     try {

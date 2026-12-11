@@ -188,11 +188,37 @@ export function remindLabel(m: number | null, time: string | null): string {
   return `${m / 1440} day${m === 1440 ? "" : "s"} before`;
 }
 
-/** When the reminder fires, in ms; a task with no time is reminded at 9:00 on its day. */
-export function remindAt(due: string | null, time: string | null, m: number | null): number | null {
+export type RemindOptions = { dateOnlyTime?: string | null; quiet?: { on: boolean; from: string; to: string } };
+
+const mins = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+};
+
+/**
+ * When the reminder fires, in ms. A task with no time is reminded at `dateOnlyTime` (9:00 unless
+ * set; null means not at all). A time inside quiet hours waits until they end.
+ */
+export function remindAt(due: string | null, time: string | null, m: number | null, o: RemindOptions = {}): number | null {
   if (!due || m === null) return null;
-  const [h, min] = (time ?? "09:00").split(":").map(Number);
+  const at = time ?? (o.dateOnlyTime === undefined ? "09:00" : o.dateOnlyTime);
+  if (at === null) return null;
+  const [h, min] = at.split(":").map(Number);
   const d = parseDay(due);
   d.setHours(h, min, 0, 0);
-  return d.getTime() - m * 60_000;
+  const fire = new Date(d.getTime() - m * 60_000);
+  const q = o.quiet;
+  if (q?.on && q.from !== q.to) {
+    const now = fire.getHours() * 60 + fire.getMinutes();
+    const from = mins(q.from);
+    const to = mins(q.to);
+    const inside = from < to ? now >= from && now < to : now >= from || now < to;
+    if (inside) {
+      const end = new Date(fire);
+      end.setHours(Math.floor(to / 60), to % 60, 0, 0);
+      if (end <= fire) end.setDate(end.getDate() + 1);
+      return end.getTime();
+    }
+  }
+  return fire.getTime();
 }

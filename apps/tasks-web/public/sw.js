@@ -2,10 +2,13 @@
 // It only ever stores the app's own code (hashed /assets/*, icons) and the last app shell.
 // Tasks are never cached here: they come from /api, encrypted, and this worker never touches /api.
 // Anything that isn't the app is left to the network.
-const VERSION = "v2";
+const VERSION = "v3";
 const ASSETS = `prefill-tasks-assets-${VERSION}`;
 const SHELL = `prefill-tasks-shell-${VERSION}`;
 const SHELL_KEY = "/__app-shell";
+// The snooze choices from settings, written by the app. Not versioned, so updates keep it.
+const PREFS = "prefill-prefs-tasks";
+const PREFS_KEY = "/__prefs";
 const STATIC = ["/manifest.webmanifest", "/favicon.svg", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
@@ -68,21 +71,71 @@ self.addEventListener("fetch", (e) => {
 
 // Reminders. The server sends an empty push at a reminder's time: it can't read which task it
 // is, so neither can this worker. The app, once open, shows the task itself.
+const snoozeLabel = (m) => (m === 1440 ? "Tomorrow" : m % 60 === 0 ? `${m / 60} hour${m === 60 ? "" : "s"}` : `${m} min`);
+
+async function savedPrefs() {
+  try {
+    const res = await caches.open(PREFS).then((c) => c.match(PREFS_KEY));
+    return (res && (await res.json())) || {};
+  } catch {
+    return {};
+  }
+}
+
+async function snoozeChoices() {
+  const prefs = await savedPrefs();
+  const list = Array.isArray(prefs.snooze) ? prefs.snooze : [60, 1440];
+  return list.filter((m) => Number.isInteger(m) && m > 0 && m <= 10080).slice(0, 2);
+}
+
+/** When a snooze ends: m minutes from now, and "Tomorrow" means tomorrow morning. */
+async function snoozeUntil(m) {
+  if (m !== 1440) return Date.now() + m * 60_000;
+  const prefs = await savedPrefs();
+  const [h, min] = /^\d\d:\d\d$/.test(prefs.morning || "") ? prefs.morning.split(":").map(Number) : [9, 0];
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(h, min, 0, 0);
+  return d.getTime();
+}
+
+// Reminders. The server sends an empty push at a reminder's time: it can't read which task it
+// is, so neither can this worker. The app, once open, shows the task itself.
 self.addEventListener("push", (e) => {
   e.waitUntil(
-    self.registration.showNotification("prefill tasks", {
-      body: "A task is due.",
-      tag: "prefill-tasks-reminder",
-      renotify: true,
-      icon: "/icon-192.png",
-      badge: "/icon-192.png",
-      data: { url: "/today" },
-    }),
+    snoozeChoices().then((snooze) =>
+      self.registration.showNotification("prefill tasks", {
+        body: "A task is due.",
+        tag: "prefill-tasks-reminder",
+        renotify: true,
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        data: { url: "/today" },
+        actions: snooze.map((m) => ({ action: `snooze:${m}`, title: `Snooze: ${snoozeLabel(m)}` })),
+      }),
+    ),
   );
 });
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
+  if (e.action && e.action.startsWith("snooze:")) {
+    const m = Number(e.action.slice(7));
+    // Brings back the reminders that just went out, m minutes from now.
+    e.waitUntil(
+      snoozeUntil(m)
+        .then((until) =>
+          fetch("/api/reminders/snooze", {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ until }),
+          }),
+        )
+        .catch(() => {}),
+    );
+    return;
+  }
   const url = (e.notification.data && e.notification.data.url) || "/today";
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {

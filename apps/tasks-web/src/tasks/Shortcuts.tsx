@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Close } from "./pixels";
 
-const GROUPS: [string, [string[], string][]][] = [
+export const GROUPS: [string, [string[], string][]][] = [
   [
     "Anywhere",
     [
@@ -51,6 +51,16 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
               <Close />
             </button>
           </div>
+          <ShortcutGrid />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Every key, in two columns; also shown in settings. */
+export function ShortcutGrid() {
+  return (
           <div className="grid grid-cols-2 gap-6 px-5 py-4 max-sm:grid-cols-1">
             {GROUPS.map(([title, keys]) => (
               <section key={title}>
@@ -72,8 +82,5 @@ export function Shortcuts({ onClose }: { onClose: () => void }) {
               </section>
             ))}
           </div>
-        </div>
-      </div>
-    </div>
   );
 }

@@ -1,6 +1,6 @@
 // The task model's pure parts, run with Node's test runner: `pnpm --filter @prefill/tasks-web test`.
 import { diff, wanted } from "./remindPlan.ts";
-import { nextDue, parseWhen, repeatLabel } from "./when.ts";
+import { nextDue, parseWhen, remindAt, repeatLabel } from "./when.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, timeLabel } from "./dates.ts";
@@ -176,4 +176,16 @@ test("tags: several at once, by list, and renaming", () => {
   assert.deepEqual(byList([a, b, c], ["L2", "L1"]).map((g) => g.list), ["", "L2", "L1"]);
   assert.deepEqual(retag([a, b, c], "backend", "deep-work"), [[a.id, ["deep-work"]], [b.id, ["deep-work"]]]);
   assert.deepEqual(retag([a], "backend", ""), [[a.id, ["deep-work"]]]);
+});
+
+test("reminder times: date-only time and quiet hours", () => {
+  const at = (d: string, h: number, m = 0) => new Date(`${d}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`).getTime();
+  assert.equal(remindAt(DAY, null, 0), at(DAY, 9));
+  assert.equal(remindAt(DAY, null, 0, { dateOnlyTime: "08:00" }), at(DAY, 8));
+  assert.equal(remindAt(DAY, null, 0, { dateOnlyTime: null }), null);
+  const quiet = { on: true, from: "23:00", to: "07:00" };
+  assert.equal(remindAt(DAY, "23:30", 0, { quiet }), at("2026-12-12", 7));
+  assert.equal(remindAt(DAY, "06:00", 0, { quiet }), at(DAY, 7));
+  assert.equal(remindAt(DAY, "18:00", 0, { quiet }), at(DAY, 18));
+  assert.equal(remindAt(DAY, "13:30", 30, { quiet: { on: true, from: "12:00", to: "14:00" } }), at(DAY, 14));
 });

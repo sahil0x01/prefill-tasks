@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../device";
-import { addDays, parseDay, dayKey, shortDate, timeLabel } from "./dates";
+import { addDays, parseDay, dayKey, shortDate, startOfWeek, timeLabel, weekdayLetters } from "./dates";
 import { Back, Chevron } from "./pixels";
 import type { Repeat } from "./types";
 import { parseTime, parseWhen, remindLabel, repeatLabel } from "./when";
@@ -56,7 +56,25 @@ const REMINDS: { label: string; value: number | null }[] = [
 const sameRepeat = (a: Repeat | null, b: Repeat | null) => (a === null || b === null ? a === b : a.every === b.every && a.unit === b.unit && !!a.weekdays === !!b.weekdays);
 
 /** Due date, time, repeat and reminder (D, R, B). Type a date like "fri 6pm", or pick one. */
-export function DatePicker({ title, today, initial, focus = "date", onSet, onClose }: { title: string; today: string; initial: Schedule; focus?: PickerFocus; onSet: (s: Schedule) => void; onClose: () => void }) {
+export function DatePicker({
+  title,
+  today,
+  initial,
+  focus = "date",
+  remindDefault = null,
+  onSet,
+  onClose,
+}: {
+  title: string;
+  today: string;
+  initial: Schedule;
+  focus?: PickerFocus;
+  /** From settings: a task that gets its first time also gets this reminder, unless one was picked. */
+  remindDefault?: number | null;
+  onSet: (s: Schedule) => void;
+  onClose: () => void;
+}) {
+  const remindPicked = useRef(false);
   const phone = usePhone();
   const [s, setS] = useState<Schedule>(initial);
   const [typed, setTyped] = useState("");
@@ -86,12 +104,13 @@ export function DatePicker({ title, today, initial, focus = "date", onSet, onClo
     const t = timeText.trim() ? parseTime(timeText) : null;
     const out: Schedule = { ...shown, time: parsed?.time ?? (timeText.trim() ? (t ?? shown.time) : null) };
     if (!out.due) Object.assign(out, { time: null, repeat: null, remind: null });
+    else if (!remindPicked.current && initial.time === null && out.time !== null && out.remind === null && remindDefault !== null) out.remind = remindDefault;
     onSet(out);
   };
 
   const weeks = useMemo(() => {
     const first = `${month}-01`;
-    const start = addDays(first, -((parseDay(first).getDay() + 6) % 7));
+    const start = startOfWeek(first);
     const days: string[] = [];
     for (let i = 0; i < 42; i++) days.push(addDays(start, i));
     return days;
@@ -101,7 +120,7 @@ export function DatePicker({ title, today, initial, focus = "date", onSet, onClo
     setMonth(dayKey(new Date(d.getFullYear(), d.getMonth() + n, 1)).slice(0, 7));
   };
 
-  const nextMonday = addDays(today, 7 - ((parseDay(today).getDay() + 6) % 7));
+  const nextMonday = addDays(startOfWeek(today), 7);
   const picks: [string, string | null][] = [
     ["Today", today],
     ["Tomorrow", addDays(today, 1)],
@@ -162,7 +181,7 @@ export function DatePicker({ title, today, initial, focus = "date", onSet, onClo
             </span>
           </div>
           <div className="grid grid-cols-7 text-center font-mono text-[11px] text-muted">
-            {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
+            {weekdayLetters().map((d, i) => (
               <span key={i}>{d}</span>
             ))}
           </div>
@@ -246,7 +265,7 @@ export function DatePicker({ title, today, initial, focus = "date", onSet, onClo
           </p>
           <div ref={remindRef} role="group" aria-label="Reminder" className={seg}>
             {REMINDS.map((r) => (
-              <button key={r.label} type="button" disabled={!shown.due} aria-pressed={shown.remind === r.value} onClick={() => set({ remind: r.value })}>
+              <button key={r.label} type="button" disabled={!shown.due} aria-pressed={shown.remind === r.value} onClick={() => ((remindPicked.current = true), set({ remind: r.value }))}>
                 {r.label}
               </button>
             ))}

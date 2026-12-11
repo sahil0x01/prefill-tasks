@@ -207,7 +207,7 @@ export function ListScreen({
           <AddRow label={addLabel} onClick={onAdd} />
         </Group>
       )}
-      <DoneToggle tasks={v.done} ctx={ctx} label={`${v.done.length} done`} />
+      <DoneToggle tasks={v.done} ctx={ctx} label={`${v.done.length} done today`} />
     </>
   );
 }

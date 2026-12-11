@@ -128,6 +128,20 @@ encrypt and nothing to leak: the service worker shows "A task is due" and opens 
 - Reminders are not storage and don't count toward the plan.
 - `VAPID_PRIVATE_KEY` turns sending on; `cargo run -p tasks-api -- vapid-keys` makes one.
 - On iPhone and iPad, web notifications work once the app is added to the Home Screen.
+- Settings lists the devices that get reminders: each can be paused or removed, and "Send a test"
+  pushes to them now. A device's name ("Safari on iPhone") is the only other thing stored.
+- Quiet hours and the time for date-only tasks are applied on the device, before the time is
+  sent, so the server never learns them either.
+- A notification's snooze buttons call `POST /api/reminders/snooze`, which brings back whatever
+  was sent in the last 30 minutes at the new time. The service worker can't read the encrypted
+  settings, so the app copies just the snooze choices into the worker's own cache.
+
+## Settings
+
+App settings (default list, week start, clock, when finished tasks leave, tags on rows, reminder
+defaults) are one more encrypted record, so they follow the account to every device. The theme
+is per device. Account, security and billing parts talk to the shared prefill account service.
+Import and export use a plain JSON file; import adds and never replaces.
 
 ## Production
 

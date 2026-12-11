@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { api, errorMessage, type Billing, type DeviceSession, type Me } from "../api";
 import { formatBytes, formatPrice } from "../format";
 import { vault, type RecoveryKeyChange } from "../crypto/client";
-import { Button, Card, Field, FormError, Logo } from "../ui";
+import { Button, Card, Field, FormError } from "../ui";
 import { RecoveryStep } from "./RecoveryStep";
 
 const MIN_PASSWORD = 10;
@@ -13,33 +13,38 @@ function Notice({ children }: { children: ReactNode }) {
 }
 
 /** Password and recovery key. Both ask for the current password again. */
-export function Security({ me, section, onBack, onChanged, onSignedOut }: { me: Me; /** Scroll to this part: password, recovery, plan, email, devices, delete. */ section?: string; onBack: () => void; onChanged: (me: Me) => void; onSignedOut: () => void }) {
-  useEffect(() => {
-    if (section) document.getElementById(section)?.scrollIntoView({ block: "start" });
-  }, [section]);
+/**
+ * The account half of settings: profile, security and keys, plan and billing. Each part has an
+ * id the settings menu scrolls to. Everything here goes to the shared prefill account.
+ */
+export function AccountSections({ me, onChanged, onSignedOut, onBack }: { me: Me; onChanged: (me: Me) => void; onSignedOut: () => void; onBack: () => void }) {
+  const head = "mb-3 font-mono text-[12px] text-muted";
   return (
-    <div className="enter-fade min-h-dvh">
-      <header className="border-b border-hair">
-        <div className="mx-auto flex h-14 max-w-[880px] items-center justify-between gap-4 px-5">
-          <Logo />
-          <button onClick={onBack} className="text-[13px] font-medium underline decoration-hair decoration-2 underline-offset-4 hover:decoration-ink">
-            Back to the desk
+    <>
+      <div id="profile" className="flex scroll-mt-6 flex-col gap-4">
+        <h2 className={head}>Profile</h2>
+        <p className="text-[14px]">
+          Signed in as <span className="font-medium">{me.user.email}</span>. One prefill account works in Notes, Tasks and Journal.
+        </p>
+        <ChangeEmail me={me} />
+        <div>
+          <button type="button" onClick={onSignedOut} className="nbtn">
+            Sign out on this device
           </button>
         </div>
-      </header>
-      <main className="mx-auto max-w-[880px] px-5 py-12">
-        <h1 className="text-[28px] font-semibold tracking-tight">Account</h1>
-        <p className="mt-2 text-[15px] text-muted">{me.user.email}</p>
-        <div className="mt-10 flex max-w-[560px] flex-col gap-8">
-          <PlanCard me={me} onChanged={onChanged} onBack={onBack} />
-          <ChangeEmail me={me} />
-          <ChangePassword me={me} onChanged={onChanged} />
-          <Devices onSignedOut={onSignedOut} />
-          <RecoveryKey me={me} onChanged={onChanged} />
-          <DeleteAccount me={me} />
-        </div>
-      </main>
-    </div>
+      </div>
+      <div id="security" className="flex scroll-mt-6 flex-col gap-6">
+        <h2 className={head}>Security &amp; keys</h2>
+        <ChangePassword me={me} onChanged={onChanged} />
+        <Devices onSignedOut={onSignedOut} />
+        <RecoveryKey me={me} onChanged={onChanged} />
+        <DeleteAccount me={me} />
+      </div>
+      <div id="plan" className="flex scroll-mt-6 flex-col gap-4">
+        <h2 className={head}>Plan &amp; billing</h2>
+        <PlanCard me={me} onChanged={onChanged} onBack={onBack} />
+      </div>
+    </>
   );
 }
 

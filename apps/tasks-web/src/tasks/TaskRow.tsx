@@ -19,6 +19,8 @@ export type RowContext = {
   hideDue?: boolean;
   /** Hide the list where the whole group shares it. */
   hideList?: boolean;
+  /** Settings can keep tags off rows; they still show in the details. */
+  hideTags?: boolean;
 };
 
 const BURST: [number, number, number][] = [
@@ -91,7 +93,7 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
   return (
     <span className={`items-center gap-3 whitespace-nowrap font-mono text-[12px] text-muted md:ml-auto max-md:flex-wrap max-md:gap-2 ${className}`}>
       {t.subtasks.length > 0 && <span>{`${subDone}/${t.subtasks.length}`}</span>}
-      {t.tags.map((tag) => (
+      {!ctx.hideTags && t.tags.map((tag) => (
         <button
           key={tag}
           type="button"

@@ -21,7 +21,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE"): Promise<T> {
+async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE" | "PATCH"): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, {
@@ -63,11 +63,18 @@ export type DeviceSession = { id: string; device: string; created_at: string; la
 
 export type ServerReminder = { record_id: string; fire_at: number };
 
+/** A browser that gets reminders. The server knows its push address and a name, nothing else. */
+export type PushDevice = { id: string; endpoint: string; label: string; paused: boolean; created_at: number; last_sent_at: number | null };
+
 export const api = {
   reminders: () => call<ServerReminder[]>("/api/reminders"),
   setReminder: (recordId: string, fireAt: number | null) => call<{ ok: true }>(`/api/reminders/${recordId}`, { fire_at: fireAt }, "PUT"),
   pushKey: () => call<{ public_key: string }>("/api/push/key"),
-  subscribePush: (endpoint: string) => call<{ ok: true }>("/api/push/subscriptions", { endpoint }),
+  subscribePush: (endpoint: string, label: string) => call<{ ok: true }>("/api/push/subscriptions", { endpoint, label }),
+  pushDevices: () => call<PushDevice[]>("/api/push/subscriptions"),
+  pausePushDevice: (id: string, paused: boolean) => call<{ ok: true }>(`/api/push/subscriptions/${id}`, { paused }, "PATCH"),
+  removePushDevice: (id: string) => call<{ ok: true }>(`/api/push/subscriptions/${id}`, undefined, "DELETE"),
+  testPush: () => call<{ sent: number }>("/api/push/test", {}),
   unsubscribePush: (endpoint: string) => call<{ ok: true }>(`/api/push/subscriptions?endpoint=${encodeURIComponent(endpoint)}`, undefined, "DELETE"),
   /** The signed-in account, or null when there is no session. */
   async me(): Promise<Me | null> {

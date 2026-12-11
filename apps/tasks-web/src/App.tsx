@@ -5,7 +5,7 @@ import { Legal } from "./screens/legal-routes";
 import { Login } from "./screens/Login";
 import { Loading } from "./ui";
 import { Recover } from "./screens/Recover";
-import { Security } from "./screens/Security";
+import { AccountSections } from "./screens/Security";
 import { TasksApp } from "./tasks/Shell";
 import { encrypted } from "./tasks/store";
 import { previewBackend } from "./tasks/preview";
@@ -38,7 +38,7 @@ export function App() {
 
 function Preview() {
   const [backend] = useState(previewBackend);
-  return <TasksApp backend={backend} remote={false} onSettings={() => alert("Settings need a signed-in account.")} />;
+  return <TasksApp backend={backend} remote={false} />;
 }
 
 function Main() {
@@ -46,8 +46,8 @@ function Main() {
   const [page, setPage] = useState<Page>(pageFromPath);
   // Coming back from the payment page: show the account, and wait a moment for the plan to change.
   const returned = new URLSearchParams(location.search).get("billing");
-  const [view, setView] = useState<"home" | "security">(returned ? "security" : "home");
-  const [section, setSection] = useState<string | undefined>(returned ? "plan" : undefined);
+  // Settings opens on the plan when coming back from paying; the app keeps track after that.
+  const [settingsAt] = useState<string | undefined>(returned ? "plan" : undefined);
 
   useEffect(() => {
     const onPop = () => setPage(pageFromPath());
@@ -61,7 +61,6 @@ function Main() {
       void vault.lock();
       history.replaceState(null, "", "/login");
       setPage("login");
-      setView("home");
       setState((s) => (s.kind === "anon" ? s : { kind: "anon" }));
     };
     addEventListener(SESSION_ENDED, ended);
@@ -105,7 +104,6 @@ function Main() {
     await api.logout().catch(() => {});
     history.replaceState(null, "", "/login");
     setPage("login");
-    setView("home");
     setState({ kind: "anon" });
   };
 
@@ -136,11 +134,9 @@ function Main() {
       return <Unlock me={state.me} onDone={() => setState({ kind: "ready", me: state.me })} onLogout={logout} />;
     case "ready": {
       const { me } = state;
-      if (me.user.email_verified && view === "security") {
-        return <Security me={me} section={section} onBack={() => setView("home")} onChanged={(latest) => setState({ kind: "ready", me: latest })} onSignedOut={logout} />;
-      }
+      const changed = (latest: Me) => setState({ kind: "ready", me: latest });
       return me.user.email_verified ? (
-        <TasksApp backend={encrypted} onSettings={() => (setSection(undefined), setView("security"))} />
+        <TasksApp backend={encrypted} settingsAt={settingsAt} account={(close) => <AccountSections me={me} onChanged={changed} onSignedOut={logout} onBack={close} />} />
       ) : (
         <VerifyEmail me={me} onVerified={(latest) => setState({ kind: "ready", me: latest })} onLogout={logout} />
       );

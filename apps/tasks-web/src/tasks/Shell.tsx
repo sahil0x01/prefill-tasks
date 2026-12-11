@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../device";
 import { Loading } from "../ui";
-import { dayKey, shortDate } from "./dates";
+import { dayKey, sameDay, setClock, setWeekStart, shortDate } from "./dates";
 import { Back, Collapse, Mark, Menu, Search } from "./pixels";
 import { QuickAdd, type QuickDefaults } from "./QuickAdd";
 import { Sidebar, SyncLine } from "./Sidebar";
@@ -15,6 +15,7 @@ import { TagScreen } from "./TagScreen";
 import { Palette, type Command } from "./Palette";
 import { Shortcuts } from "./Shortcuts";
 import { Detail, type DetailFocus } from "./Detail";
+import { Settings } from "./Settings";
 import type { Priority, Task } from "./types";
 import { counts as countAll, inList, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
@@ -33,9 +34,39 @@ function useDay(): string {
 
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function TasksApp({ backend, onSettings, onUsage, remote = true }: { backend: Backend; onSettings: () => void; onUsage?: (bytes: number) => void; remote?: boolean }) {
+export function TasksApp({
+  backend,
+  account,
+  settingsAt,
+  onUsage,
+  remote = true,
+}: {
+  backend: Backend;
+  /** The account parts of settings (profile, security, plan); none on sample data. */
+  account?: (close: () => void) => React.ReactNode;
+  /** Open settings at this part straight away (coming back from the payment page). */
+  settingsAt?: string;
+  onUsage?: (bytes: number) => void;
+  remote?: boolean;
+}) {
   const store = useTasks(backend, onUsage);
-  useReminderSync(store.tasks, store.status === "ready", remote);
+  const { prefs } = store;
+  // Settings that change how dates read, before anything is drawn.
+  setClock(prefs.clock);
+  setWeekStart(prefs.weekStart);
+  useReminderSync(store.tasks, store.status === "ready", remote, { dateOnlyTime: prefs.dateOnlyTime, quiet: prefs.quiet });
+  const [settings, setSettings] = useState<string | null>(settingsAt ?? null);
+  const onSettings = useCallback(() => setSettings((s) => (s === null ? "" : null)), []);
+  // The notification's snooze buttons are drawn by the service worker, which can't read the
+  // encrypted settings: it gets the choices (and nothing else) through its own cache.
+  const snoozeKey = prefs.snooze.join(",");
+  useEffect(() => {
+    if (!remote || typeof caches === "undefined") return;
+    void caches
+      .open("prefill-prefs-tasks")
+      .then((c) => c.put("/__prefs", new Response(JSON.stringify({ snooze: prefs.snooze, morning: prefs.dateOnlyTime ?? "09:00" }), { headers: { "Content-Type": "application/json" } })))
+      .catch(() => {});
+  }, [remote, snoozeKey, prefs.dateOnlyTime]); // eslint-disable-line react-hooks/exhaustive-deps
   const phone = usePhone();
   const day = useDay();
   const [view, setView] = useState<View>(() => viewFromPath(location.pathname));
@@ -160,20 +191,24 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
     onSelect: setSelected,
     onOpen: (id) => (setSelected(id), setOpen(id), setDetailFocus(null)),
     onTag: (name) => go({ kind: "tag", name }),
+    hideTags: !prefs.showTags,
   };
 
-  const todayView = useMemo(() => todayOf(store.tasks, day, recent), [store.tasks, day, recent]);
+  // Finished tasks stay in place until the end of the day, or go to the Logbook right away.
+  const keepDone = prefs.logbookAfter === "day";
+  const todayView = useMemo(() => {
+    const v = todayOf(store.tasks, day, recent);
+    return keepDone ? v : { ...v, doneEarlier: [] };
+  }, [store.tasks, day, recent, keepDone]);
   const current = view.kind === "list" ? lists.find((l) => l.id === view.id) : undefined;
   const listView = useMemo(() => {
-    if (view.kind === "inbox") return inList(store.tasks, "", recent);
-    if (view.kind === "list") return inList(store.tasks, view.id, recent);
-    if (view.kind === "tag") return withTag(store.tasks, view.name, recent);
-    return null;
-  }, [store.tasks, view, recent]);
+    const v = view.kind === "inbox" ? inList(store.tasks, "", recent) : view.kind === "list" ? inList(store.tasks, view.id, recent) : view.kind === "tag" ? withTag(store.tasks, view.name, recent) : null;
+    return v && { ...v, done: keepDone ? v.done.filter((t) => sameDay(t.data.done!, day)) : [] };
+  }, [store.tasks, view, recent, keepDone, day]);
 
   const [logList, setLogList] = useState<string | null>(null);
   const upcomingView = useMemo(() => (view.kind === "upcoming" ? upcomingOf(store.tasks, day, 14, recent) : null), [store.tasks, view.kind, day, recent]);
-  const logbookView = useMemo(() => (view.kind === "logbook" ? logbookOf(store.tasks, day, logList) : null), [store.tasks, view.kind, day, logList]);
+  const logbookView = useMemo(() => (view.kind === "logbook" ? logbookOf(store.tasks, day, logList) : null), [store.tasks, view.kind, day, logList, prefs.weekStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The rows on screen, top to bottom, for J and K. */
   const visible = useMemo(() => {
@@ -184,15 +219,18 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
 
   /** New tasks land where you are: due today on Today, in the list you have open. */
   const defaults = (): QuickDefaults => {
-    if (view.kind === "today") return { list: "", due: day };
+    const home = lists.some((l) => l.id === prefs.defaultList) ? prefs.defaultList : "";
+    if (view.kind === "today") return { list: home, due: day };
     if (view.kind === "list") return { list: view.id, due: null };
-    return { list: "", due: null };
+    if (view.kind === "inbox") return { list: "", due: null };
+    return { list: home, due: null };
   };
 
   // ── keys: C, Shift+C, J/K, X or Space, Z, G then I/T/U/L
   const pendingG = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (settings !== null) return; // settings has its own keys
       // Ctrl/Cmd+K and Ctrl/Cmd+, work from anywhere, even while typing.
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !quick && !picker) {
         if (e.key.toLowerCase() === "k") return (e.preventDefault(), setPalette((p) => !p));
@@ -295,6 +333,15 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
   }
 
   const openQuick = () => setQuick(defaults());
+  const retagAll = (from: string, to: string) => {
+    for (const [id, next] of retag(store.tasks, from, to)) store.editTask(id, { tags: next });
+  };
+  /** New tasks given a time get the default reminder from settings. */
+  const withRemind = <T extends Partial<Task>>(t: T): T => (t.time && (t.remind ?? null) === null && prefs.remindDefault !== null ? { ...t, remind: prefs.remindDefault } : t);
+
+  if (settings !== null) {
+    return <Settings store={store} lists={lists} account={account?.(() => setSettings(null))} remote={remote} section={settings || undefined} onRetag={retagAll} onClose={() => setSettings(null)} />;
+  }
   let title = "Today";
   let body: React.ReactNode;
   switch (view.kind) {
@@ -414,6 +461,7 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
       today={day}
       focus={picker!.focus}
       initial={{ due: pickerTask.data.due, time: pickerTask.data.time, repeat: pickerTask.data.repeat, remind: pickerTask.data.remind }}
+      remindDefault={prefs.remindDefault}
       onSet={(sched) => (store.editTask(pickerTask.id, sched), setPicker(null))}
       onClose={() => setPicker(null)}
     />
@@ -468,7 +516,7 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
   );
   const helpEl = help && <Shortcuts onClose={() => setHelp(false)} />;
 
-  const quickAdd = quick && <QuickAdd defaults={quick} today={day} lists={lists} onAdd={(t) => store.addTask(t)} onClose={() => setQuick(null)} />;
+  const quickAdd = quick && <QuickAdd defaults={quick} today={day} lists={lists} onAdd={(t) => store.addTask(withRemind(t))} onClose={() => setQuick(null)} />;
 
   if (phone && detail) {
     return (

@@ -7,13 +7,17 @@ import { api } from "../api";
 import { refreshPush } from "./push";
 import { diff, wanted } from "./remindPlan";
 import type { Entry, Task } from "./types";
+import type { RemindOptions } from "./when";
 
-export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: boolean) {
+export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: boolean, options: RemindOptions = {}) {
   const server = useRef<Map<string, number> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const busy = useRef(false);
   const latest = useRef(tasks);
   latest.current = tasks;
+  const opts = useRef(options);
+  opts.current = options;
+  const key = JSON.stringify(options);
 
   useEffect(() => {
     if (!ready || !enabled) return;
@@ -26,7 +30,7 @@ export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: b
           server.current = new Map((await api.reminders()).map((r) => [r.record_id, r.fire_at]));
           void refreshPush();
         }
-        const { set, clear } = diff(server.current, wanted(latest.current));
+        const { set, clear } = diff(server.current, wanted(latest.current, Date.now(), opts.current));
         for (const [id, at] of set) {
           await api.setReminder(id, at);
           server.current.set(id, at);
@@ -44,5 +48,5 @@ export function useReminderSync(tasks: Entry<Task>[], ready: boolean, enabled: b
       }
     }, 1500);
     return () => clearTimeout(timer.current);
-  }, [tasks, ready, enabled]);
+  }, [tasks, ready, enabled, key]);
 }
