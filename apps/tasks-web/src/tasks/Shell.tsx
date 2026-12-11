@@ -11,9 +11,12 @@ import { LogbookScreen, UpcomingScreen } from "./Timeline";
 import { ListScreen, ListsScreen, TodayScreen } from "./Views";
 import { DatePicker, type PickerFocus } from "./DatePicker";
 import { useReminderSync } from "./reminders";
+import { TagScreen } from "./TagScreen";
+import { Palette, type Command } from "./Palette";
+import { Shortcuts } from "./Shortcuts";
 import { Detail, type DetailFocus } from "./Detail";
 import type { Priority, Task } from "./types";
-import { counts as countAll, inList, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
+import { counts as countAll, inList, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
 /** How long a completed task stays in place with Undo before it moves away. */
 const UNDO_MS = 4000;
@@ -45,6 +48,8 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
   const [detailFocus, setDetailFocus] = useState<DetailFocus>(null);
   const [picker, setPicker] = useState<{ id: string; focus: PickerFocus } | null>(null);
   const [deleted, setDeleted] = useState<Task | null>(null);
+  const [palette, setPalette] = useState(false);
+  const [help, setHelp] = useState(false);
   const deletedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
@@ -188,6 +193,12 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
   const pendingG = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Ctrl/Cmd+K and Ctrl/Cmd+, work from anywhere, even while typing.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !quick && !picker) {
+        if (e.key.toLowerCase() === "k") return (e.preventDefault(), setPalette((p) => !p));
+        if (e.key === ",") return (e.preventDefault(), onSettings());
+      }
+      if (palette || help) return;
       if (quick || picker || e.defaultPrevented || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       const k = e.key.toLowerCase();
@@ -251,6 +262,14 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
         case "backspace":
           if (selected) (e.preventDefault(), removeTask(selected));
           break;
+        case "?":
+          e.preventDefault();
+          setHelp(true);
+          break;
+        case "/":
+          e.preventDefault();
+          setPalette(true);
+          break;
         case "escape":
           if (open) setOpen(null);
           else setSelected(null);
@@ -313,7 +332,24 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
       break;
     case "tag":
       title = `#${view.name}`;
-      body = <ListScreen title={`#${view.name}`} sub={`${listView!.open.length} open`} v={listView!} ctx={ctx} onAdd={openQuick} addLabel="Add a task" empty="tag" />;
+      body = (
+        <TagScreen
+          key={view.name}
+          name={view.name}
+          tasks={store.tasks}
+          allTags={tags}
+          lists={lists}
+          ctx={ctx}
+          onRename={(to) => {
+            for (const [id, next] of retag(store.tasks, view.name, to)) store.editTask(id, { tags: next });
+            go({ kind: "tag", name: to });
+          }}
+          onDelete={() => {
+            for (const [id, next] of retag(store.tasks, view.name, "")) store.editTask(id, { tags: next });
+            go({ kind: "today" });
+          }}
+        />
+      );
       break;
     case "lists":
       title = "Lists";
@@ -391,6 +427,47 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
     </div>
   );
 
+  const sel = selected ? store.tasks.find((t) => t.id === selected) : undefined;
+  const commands: Command[] = [
+    { id: "new", label: "New task", keys: ["C"], run: openQuick },
+    ...(sel
+      ? [
+          { id: "done", label: sel.data.done === null ? "Complete selected task" : "Reopen selected task", keys: ["X"], run: () => toggle(sel.id) },
+          { id: "date", label: "Set date for selected task", keys: ["D"], run: () => setPicker({ id: sel.id, focus: "date" }) },
+          { id: "tag", label: "Add tag to selected task", keys: ["T"], run: () => (setOpen(sel.id), setDetailFocus("tag")) },
+          { id: "move", label: "Move selected task to a list", keys: ["M"], run: () => (setOpen(sel.id), setDetailFocus("list")) },
+          { id: "del", label: "Delete selected task", keys: ["Del"], run: () => removeTask(sel.id) },
+        ]
+      : []),
+    { id: "today", label: "Go to Today", keys: ["G", "T"], run: () => go({ kind: "today" }) },
+    { id: "inbox", label: "Go to Inbox", keys: ["G", "I"], run: () => go({ kind: "inbox" }) },
+    { id: "upcoming", label: "Go to Upcoming", keys: ["G", "U"], run: () => go({ kind: "upcoming" }) },
+    { id: "logbook", label: "Go to Logbook", keys: ["G", "L"], run: () => go({ kind: "logbook" }) },
+    { id: "list", label: "New list", run: () => go({ kind: "list", id: store.addList("New list") }) },
+    ...(phone ? [] : [{ id: "sidebar", label: collapsed ? "Show sidebar" : "Hide sidebar", run: () => setCollapsed((c) => !c) }]),
+    { id: "settings", label: "Account & settings", keys: ["Ctrl", ","], run: onSettings },
+    { id: "keys", label: "Keyboard shortcuts", keys: ["?"], run: () => setHelp(true) },
+  ];
+  const paletteEl = palette && (
+    <Palette
+      tasks={store.tasks}
+      lists={lists}
+      tags={c.tags}
+      today={day}
+      commands={commands}
+      onTask={(t) => {
+        go(t.data.list ? { kind: "list", id: t.data.list } : { kind: "inbox" });
+        setSelected(t.id);
+        setOpen(t.id);
+        setDetailFocus(null);
+      }}
+      onList={(id) => go(id ? { kind: "list", id } : { kind: "inbox" })}
+      onTag={(name) => go({ kind: "tag", name })}
+      onClose={() => setPalette(false)}
+    />
+  );
+  const helpEl = help && <Shortcuts onClose={() => setHelp(false)} />;
+
   const quickAdd = quick && <QuickAdd defaults={quick} today={day} lists={lists} onAdd={(t) => store.addTask(t)} onClose={() => setQuick(null)} />;
 
   if (phone && detail) {
@@ -421,7 +498,7 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
           <button type="button" aria-label="Account and settings" onClick={onSettings} className="ml-auto grid size-11 place-items-center">
             <Menu />
           </button>
-          <button type="button" aria-label="Search" disabled className="-mr-2 grid size-11 place-items-center opacity-40">
+          <button type="button" aria-label="Search" onClick={() => setPalette(true)} className="-mr-2 grid size-11 place-items-center">
             <Search />
           </button>
         </header>
@@ -440,6 +517,7 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
         <PhoneTabs tab={tab} go={go} />
         {quickAdd}
         {datePicker}
+        {paletteEl}
         {toast}
       </div>
     );
@@ -458,7 +536,7 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
           <span className="text-[14px] font-semibold">{title}</span>
           <span className="font-mono text-[12px] text-muted">{shortDate(day)}</span>
           <div className="ml-auto flex flex-wrap gap-2.5">
-            <button type="button" className="nbtn" disabled title="Search comes with the command palette">
+            <button type="button" className="nbtn" onClick={() => setPalette(true)}>
               Search <span className="kbd">Ctrl K</span>
             </button>
             <button type="button" className="nbtn solid" onClick={openQuick}>
@@ -473,6 +551,8 @@ export function TasksApp({ backend, onSettings, onUsage, remote = true }: { back
       {detail}
       {quickAdd}
       {datePicker}
+      {paletteEl}
+      {helpEl}
       {toast}
     </div>
   );

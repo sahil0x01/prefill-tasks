@@ -89,8 +89,33 @@ export function inList(tasks: Entry<Task>[], list: string, recent: ReadonlySet<s
   return split(tasks.filter((t) => t.data.list === list), recent);
 }
 
-export function withTag(tasks: Entry<Task>[], tag: string, recent: ReadonlySet<string> = new Set()): ListView {
-  return split(tasks.filter((t) => t.data.tags.includes(tag)), recent);
+/** Tasks with every one of these tags. */
+export function withTag(tasks: Entry<Task>[], tag: string | string[], recent: ReadonlySet<string> = new Set()): ListView {
+  const tags = typeof tag === "string" ? [tag] : tag;
+  return split(tasks.filter((t) => tags.every((g) => t.data.tags.includes(g))), recent);
+}
+
+/** Open tasks grouped by list, in the lists' order with the Inbox first. */
+export function byList(tasks: Entry<Task>[], listOrder: string[]): { list: string; tasks: Entry<Task>[] }[] {
+  const groups = new Map<string, Entry<Task>[]>();
+  for (const t of tasks) groups.set(t.data.list, [...(groups.get(t.data.list) ?? []), t]);
+  const rank = (id: string) => (id === "" ? -1 : listOrder.indexOf(id) < 0 ? listOrder.length : listOrder.indexOf(id));
+  return [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0])).map(([list, tasks]) => ({ list, tasks }));
+}
+
+/** The tag changes that renaming `from` to `to` makes (merging when `to` is already on a task). Empty `to` removes it. */
+export function retag(tasks: Entry<Task>[], from: string, to: string): [string, string[]][] {
+  const out: [string, string[]][] = [];
+  for (const t of tasks) {
+    if (!t.data.tags.includes(from)) continue;
+    const next: string[] = [];
+    for (const g of t.data.tags) {
+      const n = g === from ? to : g;
+      if (n && !next.includes(n)) next.push(n);
+    }
+    out.push([t.id, next]);
+  }
+  return out;
 }
 
 function split(tasks: Entry<Task>[], recent: ReadonlySet<string>): ListView {

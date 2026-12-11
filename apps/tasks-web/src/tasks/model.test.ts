@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, timeLabel } from "./dates.ts";
 import { parseQuick, cleanTag } from "./quick.ts";
-import { counts, inList, logbook, today, upcoming, viewFromPath, viewPath } from "./views.ts";
+import { byList, counts, inList, logbook, retag, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
 import { newTask, normalize, type Entry, type Task } from "./types.ts";
 
 const DAY = "2026-12-11"; // a Friday
@@ -166,4 +166,14 @@ test("reminders: only open, saved tasks with a time ahead go to the server", () 
   const d = diff(new Map([[a.id, 1], ["gone", 5]]), w);
   assert.deepEqual(d.set.map(([id]) => id), [a.id, b.id]);
   assert.deepEqual(d.clear, ["gone"]);
+});
+
+test("tags: several at once, by list, and renaming", () => {
+  const a = task({ tags: ["backend", "deep-work"], list: "L1" });
+  const b = task({ tags: ["backend"] });
+  const c = task({ tags: ["deep-work"], list: "L2" });
+  assert.deepEqual(withTag([a, b, c], ["backend", "deep-work"]).open.map((t) => t.id), [a.id]);
+  assert.deepEqual(byList([a, b, c], ["L2", "L1"]).map((g) => g.list), ["", "L2", "L1"]);
+  assert.deepEqual(retag([a, b, c], "backend", "deep-work"), [[a.id, ["deep-work"]], [b.id, ["deep-work"]]]);
+  assert.deepEqual(retag([a], "backend", ""), [[a.id, ["deep-work"]]]);
 });
