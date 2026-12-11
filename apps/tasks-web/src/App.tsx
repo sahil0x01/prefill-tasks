@@ -6,7 +6,9 @@ import { Login } from "./screens/Login";
 import { Loading } from "./ui";
 import { Recover } from "./screens/Recover";
 import { Security } from "./screens/Security";
-import { Desk } from "./screens/Desk";
+import { TasksApp } from "./tasks/Shell";
+import { encrypted } from "./tasks/store";
+import { previewBackend } from "./tasks/preview";
 import { Signup } from "./screens/Signup";
 import { Unlock } from "./screens/Unlock";
 import { VerifyEmail } from "./screens/VerifyEmail";
@@ -29,7 +31,14 @@ export function App() {
   if (location.pathname === "/terms") return <Legal which="terms" />;
   if (location.pathname === "/privacy") return <Legal which="privacy" />;
   if (location.pathname === "/confirm-email") return <VerifyLink kind="email-change" />;
+  // Development only: the app on sample data, without an account or a server (?preview).
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has("preview")) return <Preview />;
   return location.pathname === "/verify" ? <VerifyLink /> : <Main />;
+}
+
+function Preview() {
+  const [backend] = useState(previewBackend);
+  return <TasksApp backend={backend} onSettings={() => alert("Settings need a signed-in account.")} />;
 }
 
 function Main() {
@@ -131,7 +140,7 @@ function Main() {
         return <Security me={me} section={section} onBack={() => setView("home")} onChanged={(latest) => setState({ kind: "ready", me: latest })} onSignedOut={logout} />;
       }
       return me.user.email_verified ? (
-        <Desk me={me} onLogout={logout} onOpenSecurity={(to) => (setSection(to), setView("security"))} />
+        <TasksApp backend={encrypted} onSettings={() => (setSection(undefined), setView("security"))} />
       ) : (
         <VerifyEmail me={me} onVerified={(latest) => setState({ kind: "ready", me: latest })} onLogout={logout} />
       );

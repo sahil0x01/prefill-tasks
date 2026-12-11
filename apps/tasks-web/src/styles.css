@@ -6,8 +6,10 @@
   --color-side: #efede7;
   --color-muted: #5c5952;
   --color-hair: #d6d3cb;
-  /* the drawing board's selection and active-tool colour */
-  --color-accent: #6965db;
+  /* rows and the hard lines between them */
+  --color-row: #e1ded6;
+  --color-off: #c9c5bc;
+  --color-card: #ffffff;
 
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, monospace;
@@ -54,6 +56,9 @@ html[data-theme="sepia"] {
   --color-side: #ebe1c8;
   --color-muted: #6b5d47;
   --color-hair: #d4c7a8;
+  --color-row: #e0d4b8;
+  --color-off: #c4b593;
+  --color-card: #fbf6ea;
 }
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -62,7 +67,9 @@ html[data-theme="dark"] {
   --color-side: #0e0e0e;
   --color-muted: #a09c92;
   --color-hair: #302f2c;
-  --color-accent: #a8a5ff;
+  --color-row: #262523;
+  --color-off: #4a4844;
+  --color-card: #1c1c1c;
 }
 html[data-theme="nord"] {
   color-scheme: dark;
@@ -71,7 +78,9 @@ html[data-theme="nord"] {
   --color-side: #272c36;
   --color-muted: #a3aec2;
   --color-hair: #444d5f;
-  --color-accent: #88c0d0;
+  --color-row: #3b4252;
+  --color-off: #4c566a;
+  --color-card: #333a47;
 }
 html[data-theme="terminal"] {
   color-scheme: dark;
@@ -80,7 +89,9 @@ html[data-theme="terminal"] {
   --color-side: #060a06;
   --color-muted: #51a566;
   --color-hair: #1a3320;
-  --color-accent: #6ee787;
+  --color-row: #12261a;
+  --color-off: #1f4a2b;
+  --color-card: #0d140d;
 }
 
 /* ── Loading: one dither animation for every wait ─────────────────────
@@ -276,47 +287,6 @@ html[data-theme="terminal"] {
 
 /* ── Rich text editor (TipTap / ProseMirror) ──────────────────────── */
 
-.page-body {
-  min-height: 60dvh;
-  font-size: 16.5px;
-  line-height: 1.7;
-  outline: none;
-  overflow-wrap: anywhere;
-}
-.page-body > * + * { margin-top: 0.75em; }
-.page-body h1 { margin-top: 1.6em; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -0.025em; }
-.page-body h2 { margin-top: 1.5em; font-size: 22px; line-height: 1.25; font-weight: 600; letter-spacing: -0.02em; }
-.page-body h3 { margin-top: 1.4em; font-size: 18px; line-height: 1.3; font-weight: 600; }
-.page-body strong { font-weight: 650; }
-.page-body a { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; cursor: pointer; }
-.page-body code { background: color-mix(in srgb, var(--color-hair) 70%, transparent); padding: 1px 4px; font-family: var(--font-mono); font-size: 0.88em; }
-.page-body pre { overflow-x: auto; background: color-mix(in srgb, var(--color-hair) 60%, transparent); padding: 16px; font-family: var(--font-mono); font-size: 13.5px; line-height: 1.6; }
-.page-body pre code { background: none; padding: 0; font-size: inherit; }
-.page-body blockquote { border-left: 2px solid var(--color-ink); padding-left: 16px; color: var(--color-muted); }
-.page-body hr { border: 0; border-top: 1px solid var(--color-hair); margin: 1.6em 0; }
-.page-body ul, .page-body ol { padding-left: 1.5em; }
-.page-body ul { list-style: square; }
-.page-body ol { list-style: decimal; }
-.page-body li > p { margin: 0; }
-.page-body li + li { margin-top: 0.15em; }
-.page-body ul[data-type="taskList"] { list-style: none; padding-left: 0; }
-.page-body ul[data-type="taskList"] ul[data-type="taskList"] { padding-left: 1.5em; }
-.page-body ul[data-type="taskList"] > li { display: flex; gap: 10px; align-items: flex-start; }
-.page-body ul[data-type="taskList"] > li > label { margin-top: 0.42em; flex: none; user-select: none; }
-.page-body ul[data-type="taskList"] > li > label input { width: 16px; height: 16px; accent-color: var(--color-ink); cursor: pointer; }
-.page-body ul[data-type="taskList"] > li > div { flex: 1; min-width: 0; }
-.page-body li[data-checked="true"] > div { color: var(--color-muted); text-decoration: line-through; }
-.page-body p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  pointer-events: none;
-  color: color-mix(in srgb, var(--color-muted) 55%, transparent);
-}
-
-/* Things that appear fade and settle in over three steps (120 ms), like the sidebar: no animation
-   is smooth in the soft sense, they move like a sprite. `enter` also rises a few pixels (set the
-   distance with --enter-y); `enter-fade` is opacity only. Reduced motion turns both off globally. */
 @keyframes enter-step {
   from { opacity: 0; transform: translateY(var(--enter-y, 4px)); }
   to { opacity: 1; transform: none; }
@@ -340,43 +310,9 @@ html[data-theme="terminal"] {
     transition: transform 150ms steps(4), opacity 150ms steps(4), visibility 0s linear 150ms;
   }
 }
-/* dragging the sash must follow the pointer, not ease behind it */
-html.resizing-vertical .sidebar-shell { transition: none; }
-
-/* while a pane or the sidebar is being resized, keep the cursor and block text selection everywhere */
-html.resizing-vertical, html.resizing-vertical * { cursor: col-resize !important; user-select: none !important; }
-html.resizing-horizontal, html.resizing-horizontal * { cursor: row-resize !important; user-select: none !important; }
 
 /* thin, square scrollbars in the paper colours */
 * { scrollbar-width: thin; scrollbar-color: var(--color-hair) transparent; }
-
-/* A drawing embedded in a text page: the exported SVG's black and white follow the theme. */
-.drawing-embed svg {
-  display: block;
-  width: 100%;
-  height: auto;
-  max-height: 456px;
-}
-.drawing-embed svg [fill="#fff"] {
-  fill: var(--color-paper);
-}
-.drawing-embed svg [fill="#000"] {
-  fill: var(--color-ink);
-}
-.drawing-embed svg [stroke="#000"] {
-  stroke: var(--color-ink);
-}
-.drawing-embed svg [fill="#666"],
-.drawing-embed svg [fill="#ddd"] {
-  fill: var(--color-muted);
-}
-.drawing-embed svg [stroke="#fff"] {
-  stroke: var(--color-paper);
-}
-
-/* A link to another page inside text */
-.page-link { color: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; }
-.page-link:hover { background: var(--color-ink); color: var(--color-paper); text-decoration: none; }
 
 /* ── phones and tablets ─────────────────────────────────────────── */
 
@@ -394,3 +330,66 @@ html {
   input:not([aria-label$="title"]), textarea, select { font-size: max(16px, 1em); }
   [role="treeitem"], [role="tab"] { -webkit-user-select: none; user-select: none; }
 }
+
+/* ── tasks ───────────────────────────────────────────────────────── */
+
+/* keyboard key: a 1-bit keycap */
+.kbd { display: inline-block; border: 1px solid currentColor; padding: 0 4px; font: 500 11px var(--font-mono); line-height: 16px; box-shadow: 0 1px 0 currentColor; }
+@media (pointer: coarse) { .kbd { display: none; } }
+
+/* the square checkbox; done fills it and draws the pixel tick */
+.cb { width: 18px; height: 18px; flex: none; border: 1.5px solid var(--color-ink); background: var(--color-card); padding: 0; cursor: pointer; display: grid; place-items: center; }
+.cb[aria-pressed="true"] { background: var(--color-ink); }
+@media (max-width: 767px) { .cb { width: 20px; height: 20px; border-width: 2px; } }
+
+/* a tag chip */
+.tag-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font: 11px var(--font-mono); white-space: nowrap; }
+.tag-chip:hover { background: var(--color-ink); color: var(--color-paper); }
+
+/* overdue: the date inverted */
+.late { background: var(--color-ink); color: var(--color-paper); padding: 1px 6px; }
+
+/* the title struck through in steps when a task is completed */
+.strike { position: relative; color: var(--color-muted); }
+.strike::after { content: ""; position: absolute; left: 0; top: 52%; height: 2px; width: 100%; background: currentColor; animation: strike 160ms steps(4) both; }
+@keyframes strike { from { width: 0; } to { width: 100%; } }
+.struck { text-decoration: line-through; text-decoration-thickness: 2px; color: var(--color-muted); }
+
+/* the burst of pixels around a box that was just ticked */
+.burst { position: absolute; width: 3px; height: 3px; background: var(--color-ink); animation: burst 420ms steps(3) both; pointer-events: none; }
+@keyframes burst { 0% { opacity: 1; transform: scale(1); } 70% { opacity: 1; } 100% { opacity: 0; transform: scale(.5); } }
+@media (prefers-reduced-motion: reduce) { .burst { display: none; } .strike::after { animation: none; } }
+
+/* the card that holds a group of rows */
+.task-card { border: 1px solid var(--color-ink); background: var(--color-card); box-shadow: 3px 3px 0 var(--color-ink); }
+.task-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 14px; border-bottom: 1px solid var(--color-row); }
+.task-row:last-child { border-bottom: 0; }
+.task-row[data-selected="true"] { box-shadow: inset 3px 0 0 var(--color-ink); background: color-mix(in srgb, var(--color-hair) 35%, var(--color-card)); }
+.task-row[data-done="true"] { background: var(--color-paper); }
+@media (max-width: 767px) {
+  .task-card { border-left: 0; border-right: 0; box-shadow: none; }
+  .task-row { min-height: 52px; padding: 6px 16px; }
+}
+
+/* the notched button from the design */
+.nbtn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border: 1px solid var(--color-ink); background: var(--color-paper); color: var(--color-ink); font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  clip-path: polygon(0 3px,3px 3px,3px 0,calc(100% - 3px) 0,calc(100% - 3px) 3px,100% 3px,100% calc(100% - 3px),calc(100% - 3px) calc(100% - 3px),calc(100% - 3px) 100%,3px 100%,3px calc(100% - 3px),0 calc(100% - 3px)); }
+.nbtn:hover { background: var(--color-hair); }
+.nbtn.solid, .nbtn.solid:hover { background: var(--color-ink); color: var(--color-paper); }
+.nbtn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* chips in quick add */
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border: 1px solid var(--color-ink); background: var(--color-card); font-size: 13px; color: var(--color-ink); white-space: nowrap; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--color-ink); color: var(--color-paper); }
+@media (max-width: 767px) { .chip { height: 36px; font-size: 14px; } }
+
+/* a checker scrim behind dialogs and sheets */
+.scrim { background: conic-gradient(color-mix(in srgb, var(--color-ink) 45%, transparent) 25%, transparent 0 50%, color-mix(in srgb, var(--color-ink) 45%, transparent) 0 75%, transparent 0) 0 0/4px 4px; }
+
+/* the phone's bottom sheet: notched top corners and a hard line above */
+.sheet { background: var(--color-card); border-top: 1px solid var(--color-ink); box-shadow: 0 -4px 0 var(--color-ink);
+  clip-path: polygon(12px 0,calc(100% - 12px) 0,100% 12px,100% 100%,0 100%,0 12px); padding-bottom: env(safe-area-inset-bottom); }
+.dialog-notch { clip-path: polygon(10px 0,100% 0,100% calc(100% - 10px),calc(100% - 10px) 100%,0 100%,0 10px); }
+
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
+.safe-top { padding-top: env(safe-area-inset-top); }

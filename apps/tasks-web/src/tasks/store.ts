@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useReducer, useRef } from "react";
+import { api, ApiError, errorMessage } from "../api";
+import { vault } from "../crypto/client";
+import { report } from "../report";
+import { normalize, type Content, type Entry, type List, type Task } from "./types";
+import { PATTERNS, newTask } from "./types";
+
+export type Status = "loading" | "ready" | "error";
+/** `offline` means a write is waiting to retry; `error` carries why the server refused it. */
+export type SaveState = { kind: "saved" } | { kind: "saving" } | { kind: "offline" } | { kind: "error"; message: string };
+
+const SAVE_DELAY_MS = 400;
+const RETRY_MS = 5000;
+const POLL_MS = 15000;
+
+/** Where records come from and go to. The real one encrypts; the preview one keeps them in this browser. */
+export type Backend = {
+  pull(since: number): Promise<{ records: { id: string; version: number; deleted: boolean; data: unknown }[]; next: number; more: boolean }>;
+  put(id: string, baseVersion: number, data: Content): Promise<{ version: number; storage_used_bytes: number | null }>;
+  remove(id: string, baseVersion: number): Promise<{ storage_used_bytes: number | null }>;
+};
+
+/** The account's records, sealed with its key in the crypto worker before they leave the tab. */
+export const encrypted: Backend = {
+  async pull(since) {
+    const page = await api.listRecords(since);
+    const live = page.records.filter((r) => !r.deleted);
+    const opened = await vault.openRecords(live.map((r) => ({ id: r.id, ciphertext: r.ciphertext })));
+    const byId = new Map(live.map((r, i) => [r.id, opened[i]]));
+    return { records: page.records.map((r) => ({ id: r.id, version: r.version, deleted: r.deleted, data: byId.get(r.id) ?? null })), next: page.next, more: page.more };
+  },
+  async put(id, base, data) {
+    return api.putRecord(id, base, await vault.sealRecord(id, data));
+  },
+  remove: (id, base) => api.deleteRecord(id, base),
+};
+
+/**
+ * The lists and tasks of one signed-in, unlocked account.
+ *
+ * - Everything is decrypted in the worker and held in memory only.
+ * - A change shows at once and is saved a moment later.
+ * - Each write names the version it started from. When another device saved first, its
+ *   version is taken and only the fields changed here are put back on top: completing a task
+ *   on the phone while renaming it on the laptop keeps both.
+ * - A poll, and coming back to the tab or online, pull what other devices changed.
+ */
+export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
+  const [, bump] = useReducer((n: number) => n + 1, 0);
+  const [state, setState] = useReducer(
+    (s: { status: Status; save: SaveState; error: string | null }, patch: Partial<{ status: Status; save: SaveState; error: string | null }>) => ({ ...s, ...patch }),
+    { status: "loading" as Status, save: { kind: "saved" } as SaveState, error: null },
+  );
+
+  const entries = useRef(new Map<string, Entry>());
+  /** Per record, the fields changed here and not yet confirmed by the server. */
+  const dirty = useRef(new Map<string, Partial<Content>>());
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const chains = useRef(new Map<string, Promise<void>>());
+  const cursor = useRef(0);
+  const usage = useRef(onUsage);
+  usage.current = onUsage;
+  const reportedOpen = useRef(false);
+  const touch = () => bump();
+  const used = (bytes: number | null) => bytes !== null && usage.current?.(bytes);
+
+  const pull = useCallback(async () => {
+    for (;;) {
+      const page = await backend.pull(cursor.current);
+      let unreadable = 0;
+      for (const r of page.records) {
+        const pending = dirty.current.get(r.id);
+        if (r.deleted) {
+          entries.current.delete(r.id);
+          dirty.current.delete(r.id);
+          continue;
+        }
+        const data = normalize(r.data);
+        if (!data) {
+          unreadable++;
+          continue;
+        }
+        const mine = entries.current.get(r.id);
+        if (mine && mine.version >= r.version) continue; // our own write coming back
+        // Their version, with anything changed here and not yet saved put back on top.
+        entries.current.set(r.id, { id: r.id, version: r.version, data: pending ? ({ ...data, ...pending } as Content) : data });
+      }
+      if (unreadable && !reportedOpen.current) {
+        // Only the count is sent, never anything about the records.
+        reportedOpen.current = true;
+        void report("sync", new Error("records did not open"), { count: String(unreadable) });
+      }
+      cursor.current = page.next;
+      if (!page.more) break;
+    }
+    touch();
+  }, [backend]);
+
+  useEffect(() => {
+    let stopped = false;
+    const sync = () => pull().catch(() => {});
+    pull().then(
+      () => !stopped && setState({ status: "ready" }),
+      (e) => !stopped && setState({ status: "error", error: errorMessage(e) }),
+    );
+    const timer = setInterval(sync, POLL_MS);
+    const onVisible = () => document.visibilityState === "visible" && sync();
+    addEventListener("focus", sync);
+    addEventListener("online", sync);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      removeEventListener("focus", sync);
+      removeEventListener("online", sync);
+      document.removeEventListener("visibilitychange", onVisible);
+      timers.current.forEach(clearTimeout);
+    };
+  }, [pull]);
+
+  const writeOnce = useCallback(
+    async (id: string) => {
+      const patch = dirty.current.get(id);
+      const entry = entries.current.get(id);
+      if (!patch || !entry) return;
+      const sent = entry.data;
+      setState({ save: { kind: "saving" } });
+      try {
+        const res = await backend.put(id, entry.version, sent);
+        used(res.storage_used_bytes);
+        const now = entries.current.get(id);
+        if (now) now.version = res.version;
+        // Changed again while this was in flight? Keep those fields pending and save again.
+        if (dirty.current.get(id) === patch) dirty.current.delete(id);
+        else schedule(id);
+        setState({ save: dirty.current.size ? { kind: "saving" } : { kind: "saved" } });
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "version_conflict") {
+          // Another device saved first: take theirs, keep our changed fields, try again.
+          await pull().catch(() => {});
+          if (entries.current.has(id)) void flush(id);
+          else dirty.current.delete(id);
+        } else if (e instanceof ApiError && e.code === "record_deleted") {
+          entries.current.delete(id);
+          dirty.current.delete(id);
+          setState({ save: dirty.current.size ? { kind: "saving" } : { kind: "saved" } });
+        } else if (e instanceof ApiError && e.status !== 0 && e.status < 500) {
+          // Refused for good (out of storage, unverified…): keep the change here, say why.
+          setState({ save: { kind: "error", message: errorMessage(e) } });
+        } else {
+          setState({ save: { kind: "offline" } });
+          timers.current.set(id, setTimeout(() => void flush(id), RETRY_MS));
+        }
+      }
+      touch();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [backend, pull],
+  );
+
+  /** Writes to one record go one after another, so versions never race. */
+  function flush(id: string): Promise<void> {
+    const next = (chains.current.get(id) ?? Promise.resolve()).then(() => writeOnce(id));
+    chains.current.set(id, next);
+    return next;
+  }
+
+  function schedule(id: string) {
+    clearTimeout(timers.current.get(id));
+    timers.current.set(id, setTimeout(() => void flush(id), SAVE_DELAY_MS));
+  }
+
+  function change<T extends Content>(id: string, patch: Partial<T>) {
+    const entry = entries.current.get(id);
+    if (!entry) return;
+    const stamp = entry.data.type === "task" ? { updated: Date.now() } : {};
+    const full = { ...patch, ...stamp } as Partial<Content>;
+    entry.data = { ...entry.data, ...full } as Content;
+    dirty.current.set(id, { ...dirty.current.get(id), ...full });
+    setState({ save: { kind: "saving" } });
+    touch();
+    schedule(id);
+  }
+
+  function create(data: Content, id: string = crypto.randomUUID()): string {
+    entries.current.set(id, { id, version: 0, data });
+    dirty.current.set(id, { ...data });
+    setState({ save: { kind: "saving" } });
+    touch();
+    void flush(id);
+    return id;
+  }
+
+  async function remove(id: string) {
+    clearTimeout(timers.current.get(id));
+    await chains.current.get(id); // let a save in flight land first, so the version is right
+    const entry = entries.current.get(id);
+    entries.current.delete(id);
+    dirty.current.delete(id);
+    touch();
+    if (!entry || entry.version === 0) return;
+    try {
+      used((await backend.remove(id, entry.version)).storage_used_bytes);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "version_conflict") {
+        // Changed on another device since: bring it back rather than delete something unseen.
+        cursor.current = 0;
+      } else {
+        setState({ save: { kind: "error", message: errorMessage(e) } });
+      }
+      await pull().catch(() => {});
+    }
+  }
+
+  const all = [...entries.current.values()];
+  const tasks = all.filter((e): e is Entry<Task> => e.data.type === "task");
+  const lists = all.filter((e): e is Entry<List> => e.data.type === "list");
+
+  return {
+    ...state,
+    tasks,
+    lists,
+    retry: () => {
+      setState({ status: "loading" });
+      pull().then(
+        () => setState({ status: "ready" }),
+        (e) => setState({ status: "error", error: errorMessage(e) }),
+      );
+    },
+    addTask: (fields: Partial<Task> & { title: string }) => create(newTask(fields)),
+    editTask: (id: string, patch: Partial<Task>) => change<Task>(id, patch),
+    /** Completing stamps the time; undoing clears it. */
+    setDone: (id: string, done: boolean) => change<Task>(id, { done: done ? Date.now() : null }),
+    removeTask: remove,
+    addList: (name: string) => {
+      const order = Math.max(0, ...lists.map((l) => l.data.order)) + 1;
+      return create({ type: "list", name, pattern: lists.length % PATTERNS.length, order, created: Date.now() });
+    },
+    renameList: (id: string, name: string) => change<List>(id, { name }),
+    /** Deleting a list keeps its tasks: they go back to the Inbox. */
+    removeList: async (id: string) => {
+      for (const t of tasks) if (t.data.list === id) change<Task>(t.id, { list: "" });
+      await remove(id);
+    },
+  };
+}
+
+export type Tasks = ReturnType<typeof useTasks>;
