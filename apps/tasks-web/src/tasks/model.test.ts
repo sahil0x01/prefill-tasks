@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./dates.ts";
 import { parseQuick, cleanTag } from "./quick.ts";
 import { parseEstimate, parseSentence, tokenKey } from "./sentence.ts";
-import { byList, counts, inList, logbook, retag, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
+import { byList, bySection, counts, inList, logbook, minutesLeft, orderBetween, retag, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
 import { newTask, normalize, type Entry, type Task } from "./types.ts";
 
 const DAY = "2026-12-11"; // a Friday
@@ -225,4 +225,18 @@ test("quick add reads a sentence", () => {
   assert.equal(parseSentence("Check backups in 3 days", DAY, lists).due, addDays(DAY, 3));
   assert.equal(parseEstimate("1.5h"), 90);
   assert.equal(parseEstimate("h"), null);
+});
+
+test("sections, estimates and board order", () => {
+  const sections = [{ id: "a", name: "Backlog" }, { id: "b", name: "Doing" }];
+  const mk = (title: string, section: string | null, estimate: number | null, order: number): Entry<Task> => ({ id: title, version: 1, data: { ...newTask({ title, section, estimate }), order } });
+  const tasks = [mk("x", null, 30, 1), mk("y", "b", 90, 2), mk("z", "gone", null, 3)];
+  const groups = bySection(tasks, sections);
+  assert.deepEqual(groups.map((g) => g.tasks.map((t) => t.id)), [["x", "z"], ["y"]]);
+  assert.equal(minutesLeft(tasks), 120);
+  assert.deepEqual(bySection(tasks, [])[0].tasks.length, 3);
+  assert.equal(orderBetween(1, 2), 1.5);
+  assert.ok(orderBetween(undefined, 5) < 5);
+  assert.ok(orderBetween(5, undefined) > 5);
+  assert.equal(normalize({ type: "task", title: "old" })!.type === "task" && (normalize({ type: "task", title: "old" }) as Task).estimate, null);
 });

@@ -42,7 +42,7 @@ function dayTitle(key: string, today: string): string {
   return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][parseDay(key).getDay()];
 }
 
-export function UpcomingScreen({ v, ctx, day }: { v: UpcomingView; ctx: RowContext; day: string }) {
+export function UpcomingScreen({ v, ctx, day, onCalendar }: { v: UpcomingView; ctx: RowContext; day: string; onCalendar?: () => void }) {
   const [picked, setPicked] = useState<string | null>(null);
   const pick = (key: string) => {
     setPicked(key);
@@ -54,7 +54,17 @@ export function UpcomingScreen({ v, ctx, day }: { v: UpcomingView; ctx: RowConte
       : `${plural(v.total, "task")} over the next two weeks${v.busiest ? ` · ${shortDate(v.busiest).split(" ").slice(0, 2).join(" ")} is your busiest day` : ""}`;
   return (
     <>
-      <Heading title="Upcoming" sub={sub} />
+      <Heading
+        title="Upcoming"
+        sub={sub}
+        right={
+          onCalendar && (
+            <button type="button" onClick={onCalendar} className="nbtn">
+              Calendar
+            </button>
+          )
+        }
+      />
       <section aria-label="Load by day" className="max-md:px-4">
         <div className="grid grid-cols-[repeat(14,minmax(2.25rem,1fr))] gap-1.5 overflow-x-auto pb-1">
           {v.load.map((d) => {

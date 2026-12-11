@@ -47,6 +47,7 @@ export function Sidebar({
     { kind: "inbox", label: "Inbox", count: counts.inbox },
     { kind: "today", label: "Today", count: counts.today },
     { kind: "upcoming", label: "Upcoming" },
+    { kind: "calendar", label: "Calendar" },
     { kind: "logbook", label: "Logbook" },
   ] as const;
 

@@ -17,6 +17,7 @@ import { Shortcuts } from "./Shortcuts";
 import { Detail, type DetailFocus } from "./Detail";
 import { Settings } from "./Settings";
 import { Board } from "./Board";
+import { Calendar } from "./Calendar";
 import { Heading } from "./Views";
 import type { Priority, Task } from "./types";
 import { bySection, counts as countAll, inList, orderBetween, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
@@ -246,7 +247,7 @@ export function TasksApp({
       const k = e.key.toLowerCase();
       if (Date.now() - pendingG.current < 1200) {
         pendingG.current = 0;
-        const to: Record<string, View> = { i: { kind: "inbox" }, t: { kind: "today" }, u: { kind: "upcoming" }, l: { kind: "logbook" } };
+        const to: Record<string, View> = { i: { kind: "inbox" }, t: { kind: "today" }, u: { kind: "upcoming" }, l: { kind: "logbook" }, c: { kind: "calendar" } };
         if (to[k]) (e.preventDefault(), go(to[k]));
         return;
       }
@@ -340,7 +341,7 @@ export function TasksApp({
   }
 
   const openQuick = () => setQuick(defaults());
-  const wide = view.kind === "list" && current?.data.layout === "board";
+  const wide = (view.kind === "list" && current?.data.layout === "board") || view.kind === "calendar";
   const retagAll = (from: string, to: string) => {
     for (const [id, next] of retag(store.tasks, from, to)) store.editTask(id, { tags: next });
   };
@@ -450,7 +451,11 @@ export function TasksApp({
       break;
     case "upcoming":
       title = "Upcoming";
-      body = <UpcomingScreen v={upcomingView!} ctx={ctx} day={day} />;
+      body = <UpcomingScreen v={upcomingView!} ctx={ctx} day={day} onCalendar={() => go({ kind: "calendar" })} />;
+      break;
+    case "calendar":
+      title = "Calendar";
+      body = <Calendar tasks={store.tasks} today={day} ctx={ctx} phone={phone} onSchedule={(id, due, time) => store.editTask(id, { due, time })} onEstimate={(id, estimate) => store.editTask(id, { estimate })} />;
       break;
     case "logbook":
       title = "Logbook";
@@ -538,6 +543,7 @@ export function TasksApp({
     { id: "inbox", label: "Go to Inbox", keys: ["G", "I"], run: () => go({ kind: "inbox" }) },
     { id: "upcoming", label: "Go to Upcoming", keys: ["G", "U"], run: () => go({ kind: "upcoming" }) },
     { id: "logbook", label: "Go to Logbook", keys: ["G", "L"], run: () => go({ kind: "logbook" }) },
+    { id: "calendar", label: "Go to Calendar", keys: ["G", "C"], run: () => go({ kind: "calendar" }) },
     { id: "list", label: "New list", run: () => go({ kind: "list", id: store.addList("New list") }) },
     ...(phone ? [] : [{ id: "sidebar", label: collapsed ? "Show sidebar" : "Hide sidebar", run: () => setCollapsed((c) => !c) }]),
     { id: "settings", label: "Account & settings", keys: ["Ctrl", ","], run: onSettings },

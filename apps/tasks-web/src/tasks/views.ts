@@ -6,6 +6,7 @@ export type View =
   | { kind: "inbox" }
   | { kind: "upcoming" }
   | { kind: "logbook" }
+  | { kind: "calendar" }
   | { kind: "list"; id: string }
   | { kind: "tag"; name: string }
   | { kind: "lists" };
@@ -26,7 +27,7 @@ export function viewFromPath(path: string): View {
   if (a === "lists" && b) return { kind: "list", id: b };
   if (a === "lists") return { kind: "lists" };
   if (a === "tags" && b) return { kind: "tag", name: decodeURIComponent(b) };
-  if (a === "inbox" || a === "upcoming" || a === "logbook") return { kind: a };
+  if (a === "inbox" || a === "upcoming" || a === "logbook" || a === "calendar") return { kind: a };
   return { kind: "today" };
 }
 

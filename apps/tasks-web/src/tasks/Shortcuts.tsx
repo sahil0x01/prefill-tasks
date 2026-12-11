@@ -12,6 +12,7 @@ export const GROUPS: [string, [string[], string][]][] = [
       [["G", "I"], "Inbox"],
       [["G", "U"], "Upcoming"],
       [["G", "L"], "Logbook"],
+      [["G", "C"], "Calendar"],
       [["Ctrl", ","], "Account & settings"],
       [["?"], "These shortcuts"],
     ],
