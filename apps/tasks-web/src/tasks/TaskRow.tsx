@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { dueLabel, timeLabel } from "./dates";
+import { dueLabel, durationLabel, timeLabel } from "./dates";
 import { Clock, PriorityBars, Repeat, Tick } from "./pixels";
 import type { Entry, Task } from "./types";
 
@@ -93,6 +93,7 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
   return (
     <span className={`items-center gap-3 whitespace-nowrap font-mono text-[12px] text-muted md:ml-auto max-md:flex-wrap max-md:gap-2 ${className}`}>
       {t.subtasks.length > 0 && <span>{`${subDone}/${t.subtasks.length}`}</span>}
+      {t.estimate !== null && t.estimate > 0 && <span aria-label={`Estimate ${durationLabel(t.estimate)}`}>{durationLabel(t.estimate).replace(" min", "m")}</span>}
       {!ctx.hideTags && t.tags.map((tag) => (
         <button
           key={tag}

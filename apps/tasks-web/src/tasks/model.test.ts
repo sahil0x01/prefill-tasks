@@ -3,8 +3,9 @@ import { diff, wanted } from "./remindPlan.ts";
 import { nextDue, parseWhen, remindAt, repeatLabel } from "./when.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addDays, dayKey, daysBetween, dueLabel, timeLabel } from "./dates.ts";
+import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./dates.ts";
 import { parseQuick, cleanTag } from "./quick.ts";
+import { parseEstimate, parseSentence, tokenKey } from "./sentence.ts";
 import { byList, counts, inList, logbook, retag, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
 import { newTask, normalize, type Entry, type Task } from "./types.ts";
 
@@ -188,4 +189,40 @@ test("reminder times: date-only time and quiet hours", () => {
   assert.equal(remindAt(DAY, "06:00", 0, { quiet }), at(DAY, 7));
   assert.equal(remindAt(DAY, "18:00", 0, { quiet }), at(DAY, 18));
   assert.equal(remindAt(DAY, "13:30", 30, { quiet: { on: true, from: "12:00", to: "14:00" } }), at(DAY, 14));
+});
+
+test("quick add reads a sentence", () => {
+  const lists = [{ id: "l-home", name: "Home" }, { id: "l-side", name: "Side projects" }];
+  const s = parseSentence("Water the balcony plants every sat 8am 10m #errand /home", DAY, lists);
+  assert.equal(s.title, "Water the balcony plants");
+  assert.deepEqual(s.repeat, { every: 1, unit: "week" });
+  assert.equal(parseDay(s.due!).getDay(), 6);
+  assert.equal(s.time, "08:00");
+  assert.equal(s.estimate, 10);
+  assert.deepEqual(s.tags, ["errand"]);
+  assert.equal(s.list, "l-home");
+  assert.deepEqual(s.tokens.map((t) => t.kind), ["repeat", "time", "estimate", "tag", "list"]);
+
+  const t = parseSentence("Call Tom tomorrow at 3pm !2 1h30m /side projects", DAY, lists);
+  assert.equal(t.title, "Call Tom");
+  assert.equal(t.due, addDays(DAY, 1));
+  assert.equal(t.time, "15:00");
+  assert.equal(t.priority, 2);
+  assert.equal(t.estimate, 90);
+  assert.equal(t.list, "l-side");
+
+  const plain = parseSentence("Buy 12 eggs and a sat nav", DAY, lists);
+  assert.equal(plain.title, "Buy 12 eggs and a nav");
+  assert.equal(plain.due, addDays(DAY, 1)); // "sat" reads as Saturday...
+  const back = parseSentence("Buy 12 eggs and a sat nav", DAY, lists, new Set([tokenKey(plain.tokens[0])]));
+  assert.equal(back.due, null); // ...until Backspace turns it back into a word
+  assert.equal(back.tokens.length, 0);
+  assert.equal(back.title, "Buy 12 eggs and a sat nav");
+
+  assert.equal(parseSentence("Pay rent every month", DAY, lists).repeat?.unit, "month");
+  assert.equal(parseSentence("Standup every weekday 9:30", DAY, lists).repeat?.weekdays, true);
+  assert.equal(parseSentence("Review dec 18", DAY, lists).due, "2026-12-18");
+  assert.equal(parseSentence("Check backups in 3 days", DAY, lists).due, addDays(DAY, 3));
+  assert.equal(parseEstimate("1.5h"), 90);
+  assert.equal(parseEstimate("h"), null);
 });

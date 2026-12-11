@@ -24,6 +24,10 @@ export type Task = {
   remind: number | null;
   tags: string[];
   subtasks: Subtask[];
+  /** How long it should take, in minutes, or null. Board columns and the calendar add these up. */
+  estimate: number | null;
+  /** The section of its list it sits in (a board column), or null for the first. */
+  section: string | null;
   /** When it was completed (ms), or null while open. */
   done: number | null;
   /** Manual order within its list; smaller comes first. */
@@ -39,7 +43,13 @@ export type List = {
   pattern: number;
   order: number;
   created: number;
+  /** The list's sections, in order: headings in the list, columns on the board. */
+  sections: Section[];
+  /** How the list opens. */
+  layout: "list" | "board";
 };
+
+export type Section = { id: string; name: string };
 
 /** Settings that follow the account to every device. One record of them, encrypted like the rest. */
 export type Prefs = {
@@ -59,6 +69,8 @@ export type Prefs = {
   quiet: { on: boolean; from: string; to: string };
   /** Snooze buttons on a reminder, in minutes; 1440 means tomorrow morning. */
   snooze: number[];
+  /** Quick add reads dates, repeats, estimates, lists and priority out of the sentence. */
+  sentence: boolean;
 };
 
 export const DEFAULT_PREFS: Prefs = {
@@ -72,6 +84,7 @@ export const DEFAULT_PREFS: Prefs = {
   dateOnlyTime: "09:00",
   quiet: { on: false, from: "23:00", to: "07:00" },
   snooze: [60, 1440],
+  sentence: true,
 };
 
 export type Content = Task | List | Prefs;
@@ -90,6 +103,8 @@ export function normalize(v: unknown): Content | null {
       pattern: typeof v.pattern === "number" ? v.pattern : 0,
       order: typeof v.order === "number" ? v.order : 0,
       created: typeof v.created === "number" ? v.created : 0,
+      sections: [],
+      layout: "list",
       ...v,
     } as List;
   }
@@ -108,6 +123,8 @@ export function normalize(v: unknown): Content | null {
       remind: null,
       tags: [],
       subtasks: [],
+      estimate: null,
+      section: null,
       done: null,
       order: 0,
       created: 0,
@@ -124,7 +141,7 @@ export const isList = (e: Entry): e is Entry<List> => e.data.type === "list";
 
 export function newTask(fields: Partial<Task> & { title: string }): Task {
   const now = Date.now();
-  return { type: "task", notes: "", list: "", due: null, time: null, priority: 0, repeat: null, remind: null, tags: [], subtasks: [], done: null, order: now, created: now, updated: now, ...fields };
+  return { type: "task", notes: "", list: "", due: null, time: null, priority: 0, repeat: null, remind: null, tags: [], subtasks: [], estimate: null, section: null, done: null, order: now, created: now, updated: now, ...fields };
 }
 
 /** The sidebar's swatches, in the order new lists take them. */

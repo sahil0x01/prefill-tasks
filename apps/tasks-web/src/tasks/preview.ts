@@ -8,7 +8,7 @@ import { newTask, type Content } from "./types";
  * http://localhost:5183/today?preview. Records live unencrypted in this browser's
  * localStorage, which is why this never ships in a production build.
  */
-const KEY = "prefill-tasks-preview";
+const KEY = "prefill-tasks-preview-2";
 
 type Row = { id: string; version: number; seq: number; deleted: boolean; data: Content | null };
 
@@ -34,11 +34,14 @@ function seed(): { seq: number; rows: Row[] } {
   const rows: Row[] = [];
   let seq = 0;
   const now = Date.now();
-  lists.forEach(([name, id], i) => rows.push({ id, version: 1, seq: ++seq, deleted: false, data: { type: "list", name, pattern: i, order: i + 1, created: now + i } }));
+  const boards: Record<string, { sections: { id: string; name: string }[]; layout: "list" | "board" }> = {
+    "l-prefill": { sections: [{ id: "backlog", name: "Backlog" }, { id: "week", name: "This week" }, { id: "doing", name: "Doing" }], layout: "board" },
+  };
+  lists.forEach(([name, id], i) => rows.push({ id, version: 1, seq: ++seq, deleted: false, data: { type: "list", name, pattern: i, order: i + 1, created: now + i, ...(boards[id] ?? { sections: [], layout: "list" }) } }));
   const tasks = [
     newTask({ title: "Renew the VPS plan", list: "l-personal", due: addDays(today, -2), priority: 3, tags: ["errand"] }),
-    newTask({ title: "Send the Polar seller details", list: "l-prefill", due: addDays(today, -1), priority: 2 }),
-    newTask({ title: "Write the tasks table migration", list: "l-prefill", due: today, time: "11:00", priority: 2, tags: ["backend"], subtasks: [
+    newTask({ title: "Send the Polar seller details", list: "l-prefill", section: "week", due: addDays(today, -1), priority: 2, estimate: 15 }),
+    newTask({ title: "Write the tasks table migration", list: "l-prefill", section: "doing", due: today, time: "11:00", estimate: 90, priority: 2, tags: ["backend"], subtasks: [
       { id: "s1", title: "records", done: true },
       { id: "s2", title: "blobs", done: true },
       { id: "s3", title: "indexes", done: false },
@@ -46,11 +49,13 @@ function seed(): { seq: number; rows: Row[] } {
       { id: "s5", title: "seed data", done: false },
     ] }),
     newTask({ title: "Pick a vLLM good first issue", list: "l-oss", due: today, priority: 1, tags: ["quick"] }),
-    newTask({ title: "Pay the electricity bill", list: "l-personal", due: today, time: "18:00", priority: 3, tags: ["errand"] }),
+    newTask({ title: "Pay the electricity bill", list: "l-personal", due: today, time: "18:00", estimate: 10, priority: 3, tags: ["errand"] }),
     newTask({ title: "Read DDIA, chapter 4", list: "l-reading", due: today }),
     newTask({ title: "Outline lesson 2 of the inference series", list: "l-learning", due: today, priority: 1, tags: ["deep-work"] }),
     newTask({ title: "Water the plants", list: "l-personal", due: today }),
-    newTask({ title: "Ship the reminders worker", list: "l-prefill", due: addDays(today, 2), tags: ["backend"] }),
+    newTask({ title: "Ship the reminders worker", list: "l-prefill", section: "week", due: addDays(today, 2), time: "14:00", estimate: 180, tags: ["backend"] }),
+    newTask({ title: "Split auth into a shared crate", list: "l-prefill", section: "backlog", estimate: 240, tags: ["backend"] }),
+    newTask({ title: "Write the pricing page copy", list: "l-prefill", section: "backlog", estimate: 60, tags: ["deep-work"] }),
     newTask({ title: "Draft the Burrow landing copy", list: "", tags: ["deep-work"] }),
     newTask({ title: "Look into Postgres advisory locks", list: "" }),
     newTask({ title: "Book a haircut", list: "", tags: ["errand"] }),

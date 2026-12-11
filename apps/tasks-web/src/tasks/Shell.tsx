@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePhone } from "../device";
 import { Loading } from "../ui";
-import { dayKey, sameDay, setClock, setWeekStart, shortDate } from "./dates";
+import { dayKey, parseDay, sameDay, setClock, setWeekStart, shortDate, startOfWeek } from "./dates";
 import { Back, Collapse, Mark, Menu, Search } from "./pixels";
 import { QuickAdd, type QuickDefaults } from "./QuickAdd";
 import { Sidebar, SyncLine } from "./Sidebar";
@@ -16,8 +16,10 @@ import { Palette, type Command } from "./Palette";
 import { Shortcuts } from "./Shortcuts";
 import { Detail, type DetailFocus } from "./Detail";
 import { Settings } from "./Settings";
+import { Board } from "./Board";
+import { Heading } from "./Views";
 import type { Priority, Task } from "./types";
-import { counts as countAll, inList, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
+import { bySection, counts as countAll, inList, orderBetween, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
 /** How long a completed task stays in place with Undo before it moves away. */
 const UNDO_MS = 4000;
@@ -214,8 +216,10 @@ export function TasksApp({
   const visible = useMemo(() => {
     if (view.kind === "today") return [...todayView.overdue, ...todayView.due].map((t) => t.id);
     if (upcomingView) return upcomingView.groups.flatMap((g) => g.tasks.map((t) => t.id));
-    return listView ? listView.open.map((t) => t.id) : [];
-  }, [view, todayView, listView, upcomingView]);
+    if (!listView) return [];
+    const sections = view.kind === "list" ? (lists.find((l) => l.id === view.id)?.data.sections ?? []) : [];
+    return bySection(listView.open, sections).flatMap((g) => g.tasks.map((t) => t.id));
+  }, [view, todayView, listView, upcomingView, lists]);
 
   /** New tasks land where you are: due today on Today, in the list you have open. */
   const defaults = (): QuickDefaults => {
@@ -286,6 +290,9 @@ export function TasksApp({
         case "b":
           if (selected) (e.preventDefault(), setPicker({ id: selected, focus: k === "d" ? "date" : k === "r" ? "repeat" : "remind" }));
           break;
+        case "e":
+          if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus("estimate"));
+          break;
         case "m":
         case "t":
           if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus(k === "m" ? "list" : "tag"));
@@ -333,11 +340,26 @@ export function TasksApp({
   }
 
   const openQuick = () => setQuick(defaults());
+  const wide = view.kind === "list" && current?.data.layout === "board";
   const retagAll = (from: string, to: string) => {
     for (const [id, next] of retag(store.tasks, from, to)) store.editTask(id, { tags: next });
   };
   /** New tasks given a time get the default reminder from settings. */
   const withRemind = <T extends Partial<Task>>(t: T): T => (t.time && (t.remind ?? null) === null && prefs.remindDefault !== null ? { ...t, remind: prefs.remindDefault } : t);
+
+  const listHeaderRight = (l: (typeof lists)[number]) => (
+    <div className="flex items-center gap-3">
+      <div role="group" aria-label="Show as" className="flex border border-ink font-mono text-[12px] [&>button]:h-[30px] [&>button]:px-3 [&>button[aria-pressed=true]]:bg-ink [&>button[aria-pressed=true]]:text-paper">
+        <button type="button" aria-pressed={l.data.layout !== "board"} onClick={() => store.editList(l.id, { layout: "list" })}>
+          List
+        </button>
+        <button type="button" aria-pressed={l.data.layout === "board"} onClick={() => store.editList(l.id, { layout: "board" })} className="border-l border-ink">
+          Board
+        </button>
+      </div>
+      <ListMenu name={l.data.name} onRename={(n) => store.renameList(l.id, n)} onDelete={() => (void store.removeList(l.id), go({ kind: "inbox" }))} />
+    </div>
+  );
 
   if (settings !== null) {
     return <Settings store={store} lists={lists} account={account?.(() => setSettings(null))} remote={remote} section={settings || undefined} onRetag={retagAll} onClose={() => setSettings(null)} />;
@@ -363,6 +385,28 @@ export function TasksApp({
       break;
     case "list":
       title = current?.data.name ?? "List";
+      if (current && current.data.layout === "board") {
+        const list = current;
+        const weekStart = parseDay(startOfWeek(day)).getTime();
+        body = (
+          <>
+            <Heading title={list.data.name || "Untitled list"} sub={`${listView!.open.length} open · ${Math.max(1, list.data.sections.length)} ${list.data.sections.length > 1 ? "sections" : "section"}`} swatch={list.data.pattern} right={listHeaderRight(list)} />
+            <Board
+              open={listView!.open}
+              doneThisWeek={store.tasks.filter((t) => t.data.list === list.id && t.data.done !== null && t.data.done >= weekStart).sort((a, b) => b.data.done! - a.data.done!)}
+              sections={list.data.sections}
+              ctx={{ ...ctx, hideList: true }}
+              onAdd={(section) => setQuick({ list: list.id, due: null, section })}
+              onSections={(sections) => store.editList(list.id, { sections })}
+              onMove={(id, section, index) => {
+                const col = bySection(listView!.open, list.data.sections).find((g) => (g.section?.id ?? null) === section)?.tasks.filter((t) => t.id !== id) ?? [];
+                store.editTask(id, { section, order: orderBetween(col[index - 1]?.data.order, col[index]?.data.order) });
+              }}
+            />
+          </>
+        );
+        break;
+      }
       body = current ? (
         <ListScreen
           title={current.data.name || "Untitled list"}
@@ -373,7 +417,9 @@ export function TasksApp({
           onAdd={openQuick}
           addLabel={`Add to ${current.data.name}`}
           empty="list"
-          headerRight={<ListMenu name={current.data.name} onRename={(n) => store.renameList(current.id, n)} onDelete={() => (void store.removeList(current.id), go({ kind: "inbox" }))} />}
+          sections={current.data.sections}
+          onAddIn={(section) => setQuick({ list: current.id, due: null, section })}
+          headerRight={listHeaderRight(current)}
         />
       ) : null;
       break;
@@ -484,6 +530,7 @@ export function TasksApp({
           { id: "date", label: "Set date for selected task", keys: ["D"], run: () => setPicker({ id: sel.id, focus: "date" }) },
           { id: "tag", label: "Add tag to selected task", keys: ["T"], run: () => (setOpen(sel.id), setDetailFocus("tag")) },
           { id: "move", label: "Move selected task to a list", keys: ["M"], run: () => (setOpen(sel.id), setDetailFocus("list")) },
+          { id: "estimate", label: "Estimate the selected task", keys: ["E"], run: () => (setOpen(sel.id), setDetailFocus("estimate")) },
           { id: "del", label: "Delete selected task", keys: ["Del"], run: () => removeTask(sel.id) },
         ]
       : []),
@@ -516,7 +563,7 @@ export function TasksApp({
   );
   const helpEl = help && <Shortcuts onClose={() => setHelp(false)} />;
 
-  const quickAdd = quick && <QuickAdd defaults={quick} today={day} lists={lists} onAdd={(t) => store.addTask(withRemind(t))} onClose={() => setQuick(null)} />;
+  const quickAdd = quick && <QuickAdd defaults={quick} today={day} lists={lists} sentence={prefs.sentence} onAdd={(t) => store.addTask(withRemind(t))} onClose={() => setQuick(null)} />;
 
   if (phone && detail) {
     return (
@@ -593,7 +640,7 @@ export function TasksApp({
           </div>
         </header>
         <main className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[880px] flex-col gap-8 px-10 pb-14 pt-9 max-lg:px-6">{body}</div>
+          <div className={`mx-auto flex w-full flex-col gap-8 px-10 pb-14 pt-9 max-lg:px-6 ${wide ? "max-w-none" : "max-w-[880px]"}`}>{body}</div>
         </main>
       </div>
       {detail}

@@ -290,9 +290,10 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
     },
     addList: (name: string) => {
       const order = Math.max(0, ...lists.map((l) => l.data.order)) + 1;
-      return create({ type: "list", name, pattern: lists.length % PATTERNS.length, order, created: Date.now() });
+      return create({ type: "list", name, pattern: lists.length % PATTERNS.length, order, created: Date.now(), sections: [], layout: "list" });
     },
     renameList: (id: string, name: string) => change<List>(id, { name }),
+    editList: (id: string, patch: Partial<List>) => change<List>(id, patch),
     /** Deleting a list keeps its tasks: they go back to the Inbox. */
     removeList: async (id: string) => {
       for (const t of tasks) if (t.data.list === id) change<Task>(t.id, { list: "" });

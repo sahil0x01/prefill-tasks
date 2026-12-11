@@ -3,7 +3,9 @@ import { longDate } from "./dates";
 import { Chevron, Down, Plus, Swatch } from "./pixels";
 import { TaskRow, type RowContext } from "./TaskRow";
 import { PATTERNS, type Entry, type List, type Task } from "./types";
-import type { ListView, TodayView } from "./views";
+import { bySection, minutesLeft, type ListView, type TodayView } from "./views";
+import { durationLabel } from "./dates";
+import type { Section } from "./types";
 
 /** The day meter: one square per task for today, filled as they get done. */
 export function Meter({ total, finished, small }: { total: number; finished: number; small?: boolean }) {
@@ -177,6 +179,8 @@ export function ListScreen({
   addLabel,
   empty,
   headerRight,
+  sections = [],
+  onAddIn,
 }: {
   title: string;
   sub: string;
@@ -187,6 +191,9 @@ export function ListScreen({
   addLabel: string;
   empty: "inbox" | "list" | "tag";
   headerRight?: React.ReactNode;
+  /** The list's sections, shown as headings. */
+  sections?: Section[];
+  onAddIn?: (section: string) => void;
 }) {
   return (
     <>
@@ -199,6 +206,15 @@ export function ListScreen({
         ) : (
           <Empty art={<GhostArt />} title="No open tasks with this tag" text="Type #tag in a task's title to tag it." />
         )
+      ) : sections.length > 0 ? (
+        bySection(v.open, sections).map(({ section, tasks }) => (
+          <Group key={section!.id} title={section!.name || "Untitled section"} count={`${tasks.length}${minutesLeft(tasks) ? ` · ${durationLabel(minutesLeft(tasks))} left` : ""}`}>
+            {tasks.map((t) => (
+              <TaskRow key={t.id} task={t} ctx={ctx} />
+            ))}
+            <AddRow label={`Add to ${section!.name || "this section"}`} onClick={() => (onAddIn ? onAddIn(section!.id) : onAdd())} />
+          </Group>
+        ))
       ) : (
         <Group>
           {v.open.map((t) => (

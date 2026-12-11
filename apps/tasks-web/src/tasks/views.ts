@@ -1,5 +1,5 @@
 import { addDays, dayKey, sameDay, startOfWeek } from "./dates.ts";
-import type { Entry, List, Task } from "./types.ts";
+import type { Entry, List, Section, Task } from "./types.ts";
 
 export type View =
   | { kind: "today" }
@@ -209,4 +209,29 @@ export function logbook(tasks: Entry<Task>[], day: string, list: string | null =
   const keys = [...byDay.keys()].sort().reverse();
   const groups = keys.slice(0, days).map((k) => ({ day: k, tasks: byDay.get(k)!.sort((a, b) => b.data.done! - a.data.done!) }));
   return { groups, year, doneThisYear, streak, thisWeek, more: keys.length > days };
+}
+
+/** A task's section in its list: the one it names, or the first when it names none that exists. */
+export function sectionOf(t: Task, sections: Section[]): string | null {
+  if (!sections.length) return null;
+  return t.section && sections.some((s) => s.id === t.section) ? t.section : sections[0].id;
+}
+
+/** Open tasks by section, in the sections' order. With no sections, one group holds them all. */
+export function bySection(tasks: Entry<Task>[], sections: Section[]): { section: Section | null; tasks: Entry<Task>[] }[] {
+  if (!sections.length) return [{ section: null, tasks }];
+  return sections.map((s) => ({ section: s, tasks: tasks.filter((t) => sectionOf(t.data, sections) === s.id) }));
+}
+
+/** What's left to do, by the estimates: minutes, over the tasks that have one. */
+export function minutesLeft(tasks: Entry<Task>[]): number {
+  return tasks.reduce((n, t) => n + (t.data.done === null ? (t.data.estimate ?? 0) : 0), 0);
+}
+
+/** An `order` that puts a task between two neighbours (either may be missing). */
+export function orderBetween(before: number | undefined, after: number | undefined): number {
+  if (before === undefined && after === undefined) return Date.now();
+  if (before === undefined) return after! - 1024;
+  if (after === undefined) return before + 1024;
+  return (before + after) / 2;
 }

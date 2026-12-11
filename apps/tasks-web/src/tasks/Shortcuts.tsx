@@ -28,6 +28,7 @@ export const GROUPS: [string, [string[], string][]][] = [
       [["B"], "Reminder"],
       [["M"], "Move to list"],
       [["T"], "Add tag"],
+      [["E"], "Estimate"],
       [["0", "3"], "Priority, none to high"],
       [["Del"], "Delete"],
     ],

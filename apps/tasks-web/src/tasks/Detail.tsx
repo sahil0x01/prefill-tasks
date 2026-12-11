@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { cleanTag } from "./quick";
-import { dueLabel, timeLabel } from "./dates";
+import { dueLabel, durationLabel, timeLabel } from "./dates";
+import { parseEstimate } from "./sentence";
 import { Back, Close, Menu, Plus, Swatch, Tick } from "./pixels";
 import { PATTERNS, type Entry, type List, type Priority, type Subtask, type Task } from "./types";
 import { remindLabel, repeatLabel } from "./when";
 import type { PickerFocus } from "./DatePicker";
 
-export type DetailFocus = "title" | "list" | "tag" | null;
+export type DetailFocus = "title" | "list" | "tag" | "estimate" | null;
 
 function ago(ms: number): string {
   const s = Math.max(0, (Date.now() - ms) / 1000);
@@ -89,12 +90,15 @@ export function Detail({
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const listRef = useRef<HTMLSelectElement>(null);
   const tagRef = useRef<HTMLInputElement>(null);
+  const estRef = useRef<HTMLInputElement>(null);
+  const [est, setEst] = useState<string | null>(null);
   const subRefs = useRef(new Map<string, HTMLInputElement>());
 
   useEffect(() => {
     if (focus === "title") titleRef.current?.focus();
     if (focus === "list") listRef.current?.focus();
     if (focus === "tag") tagRef.current?.focus();
+    if (focus === "estimate") estRef.current?.focus();
   }, [focus, task.id]);
 
   const list = lists.find((l) => l.id === t.list);
@@ -191,6 +195,23 @@ export function Detail({
           </select>
           <span className="kbd ml-auto">M</span>
         </Field>
+        {list && list.data.sections.length > 0 && (
+          <Field label="Section">
+            <select
+              aria-label="Section"
+              value={t.section && list.data.sections.some((x) => x.id === t.section) ? t.section : list.data.sections[0].id}
+              onChange={(e) => onEdit({ section: e.target.value })}
+              onKeyDown={stop}
+              className="h-8 max-w-full border border-hair bg-transparent px-1.5 text-[14px] hover:border-ink focus:border-ink"
+            >
+              {list.data.sections.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name || "Untitled section"}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <Field label="Due">
           <button type="button" className={pick} onClick={() => onPick("date")}>
             <span className={t.due && t.due < today && !done ? "late" : ""}>{due}</span>
@@ -208,6 +229,28 @@ export function Detail({
             {t.due ? remindLabel(t.remind, t.time) : "None"}
           </button>
           <span className="kbd ml-auto">B</span>
+        </Field>
+        <Field label="Estimate">
+          <input
+            ref={estRef}
+            aria-label="Estimate, like 30m or 1h30m"
+            value={est ?? (t.estimate ? durationLabel(t.estimate).replace(/ /g, "") : "")}
+            placeholder="None, or 30m, 2h"
+            onChange={(e) => setEst(e.target.value)}
+            onBlur={() => {
+              if (est === null) return;
+              const v = est.trim() ? parseEstimate(est.trim().replace(/\s+/g, "")) : null;
+              if (v !== null || !est.trim()) onEdit({ estimate: v });
+              setEst(null);
+            }}
+            onKeyDown={(e) => {
+              stop(e);
+              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.key === "Escape") (setEst(null), e.currentTarget.blur());
+            }}
+            className="h-8 w-32 border border-hair bg-transparent px-1.5 font-mono text-[13px] hover:border-ink focus:border-ink"
+          />
+          <span className="kbd ml-auto">E</span>
         </Field>
         <Field label="Tags">
           {t.tags.map((g) => (

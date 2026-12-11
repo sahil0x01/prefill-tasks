@@ -36,6 +36,14 @@ export function weekdayLetters(): string[] {
   return [...all.slice(weekStart), ...all.slice(0, weekStart)];
 }
 
+/** "10 min", "2h", "1h 30m": an estimate or a total of them. */
+export function durationLabel(min: number): string {
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h}h ${m}m` : `${h}h`;
+}
+
 export function daysBetween(from: string, to: string): number {
   return Math.round((parseDay(to).getTime() - parseDay(from).getTime()) / 86_400_000);
 }

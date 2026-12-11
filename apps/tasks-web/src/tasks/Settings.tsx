@@ -408,6 +408,9 @@ function General({ prefs, setPrefs, lists }: PrefProps & { lists: Entry<List>[] 
           ]}
         />
       </Row>
+      <Row title="Read dates in quick add" hint="tomorrow, every mon, 9am, 30m, /list and !1 in the title become the task's details.">
+        <Switch on={prefs.sentence} label="Read dates in quick add" onChange={(on) => setPrefs({ sentence: on })} />
+      </Row>
       <Row title="Completed tasks" hint="Move to the Logbook after">
         <Seg<Prefs["logbookAfter"]>
           label="Move completed tasks to the Logbook after"
