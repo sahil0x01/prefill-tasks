@@ -1,4 +1,4 @@
-import { sameDay } from "./dates.ts";
+import { addDays, dayKey, parseDay, sameDay } from "./dates.ts";
 import type { Entry, List, Task } from "./types.ts";
 
 export type View =
@@ -120,3 +120,68 @@ export function tagNames(c: Counts): string[] {
 }
 
 export const sortLists = (lists: Entry<List>[]) => [...lists].sort((a, b) => a.data.order - b.data.order || a.data.created - b.data.created);
+
+export type DayLoad = { day: string; count: number };
+export type DayGroup = { day: string; tasks: Entry<Task>[] };
+export type UpcomingView = { load: DayLoad[]; groups: DayGroup[]; total: number; busiest: string | null; later: number };
+
+/** The next `span` days from tomorrow: how full each one is, and their open tasks by day. */
+export function upcoming(tasks: Entry<Task>[], day: string, span = 14, recent: ReadonlySet<string> = new Set()): UpcomingView {
+  const last = addDays(day, span);
+  const byDay = new Map<string, Entry<Task>[]>();
+  let later = 0;
+  for (const t of tasks) {
+    const d = t.data;
+    if (d.due === null || d.due <= day || !shown(t, recent)) continue;
+    if (d.due > last) {
+      if (d.done === null) later++;
+      continue;
+    }
+    byDay.set(d.due, [...(byDay.get(d.due) ?? []), t]);
+  }
+  const load: DayLoad[] = [];
+  const groups: DayGroup[] = [];
+  let busiest: DayLoad | null = null;
+  let total = 0;
+  for (let i = 1; i <= span; i++) {
+    const key = addDays(day, i);
+    const list = (byDay.get(key) ?? []).sort(byTimeThenOrder);
+    const count = list.filter((t) => t.data.done === null).length;
+    load.push({ day: key, count });
+    total += count;
+    if (count && (!busiest || count > busiest.count)) busiest = { day: key, count };
+    if (list.length) groups.push({ day: key, tasks: list });
+  }
+  return { load, groups, total, busiest: busiest && busiest.count > 1 ? busiest.day : null, later };
+}
+
+export type LogbookView = { groups: DayGroup[]; year: Map<string, number>; doneThisYear: number; streak: number; thisWeek: number; more: boolean };
+
+/** Finished tasks grouped by the day they were finished, newest first, with the year's tally. */
+export function logbook(tasks: Entry<Task>[], day: string, list: string | null = null, days = 30): LogbookView {
+  const year = new Map<string, number>();
+  const thisYear = day.slice(0, 4);
+  const monday = addDays(day, -((parseDay(day).getDay() + 6) % 7));
+  let doneThisYear = 0;
+  let thisWeek = 0;
+  const byDay = new Map<string, Entry<Task>[]>();
+  for (const t of tasks) {
+    if (t.data.done === null) continue;
+    const key = dayKey(new Date(t.data.done));
+    year.set(key, (year.get(key) ?? 0) + 1);
+    if (key.startsWith(thisYear)) doneThisYear++;
+    if (key >= monday && key <= day) thisWeek++;
+    if (list !== null && t.data.list !== list) continue;
+    byDay.set(key, [...(byDay.get(key) ?? []), t]);
+  }
+  // Days in a row with something finished, counting back from today (or yesterday, if today is still empty).
+  let streak = 0;
+  let cursor = year.has(day) ? day : addDays(day, -1);
+  while (year.has(cursor)) {
+    streak++;
+    cursor = addDays(cursor, -1);
+  }
+  const keys = [...byDay.keys()].sort().reverse();
+  const groups = keys.slice(0, days).map((k) => ({ day: k, tasks: byDay.get(k)!.sort((a, b) => b.data.done! - a.data.done!) }));
+  return { groups, year, doneThisYear, streak, thisWeek, more: keys.length > days };
+}

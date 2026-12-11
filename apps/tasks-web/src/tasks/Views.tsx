@@ -242,13 +242,3 @@ export function ListsScreen({ lists, counts, onOpen, onAddList }: { lists: Entry
     </>
   );
 }
-
-/** Upcoming and Logbook come next; until then they say so rather than look broken. */
-export function Soon({ title, text }: { title: string; text: string }) {
-  return (
-    <>
-      <Heading title={title} />
-      <Empty art={<GhostArt />} title="Coming next" text={text} />
-    </>
-  );
-}

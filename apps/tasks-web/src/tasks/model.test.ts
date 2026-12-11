@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, timeLabel } from "./dates.ts";
 import { parseQuick, cleanTag } from "./quick.ts";
-import { counts, inList, today, viewFromPath, viewPath } from "./views.ts";
+import { counts, inList, logbook, today, upcoming, viewFromPath, viewPath } from "./views.ts";
 import { newTask, normalize, type Entry, type Task } from "./types.ts";
 
 const DAY = "2026-12-11"; // a Friday
@@ -93,4 +93,34 @@ test("records from other versions are filled in, junk is dropped", () => {
   assert.equal(t.future, true);
   assert.equal(normalize({ type: "task" }), null);
   assert.equal(normalize("nope"), null);
+});
+
+test("upcoming: the next two weeks by day, and how full each is", () => {
+  const a = task({ due: "2026-12-12", time: "10:00" });
+  const b = task({ due: "2026-12-12" });
+  const c = task({ due: "2026-12-14" });
+  const d = task({ due: "2026-12-14" });
+  const e = task({ due: "2026-12-14" });
+  const far = task({ due: "2027-02-01" });
+  const doneTomorrow = task({ due: "2026-12-12", done: at(DAY) });
+  const v = upcoming([a, b, c, d, e, far, doneTomorrow, task({ due: DAY })], DAY);
+  assert.equal(v.load.length, 14);
+  assert.equal(v.load[0].count, 2);
+  assert.equal(v.total, 5);
+  assert.equal(v.busiest, "2026-12-14");
+  assert.equal(v.later, 1);
+  assert.deepEqual(v.groups.map((g) => g.day), ["2026-12-12", "2026-12-14"]);
+  assert.deepEqual(v.groups[0].tasks.map((t) => t.id), [a.id, b.id]);
+});
+
+test("logbook: days in a row, this week and the year", () => {
+  const ts = [task({ done: at(DAY) }), task({ done: at("2026-12-10") }), task({ done: at("2026-12-09"), list: "L" }), task({ done: at("2026-12-07") }), task({ done: at("2025-12-31") })];
+  const v = logbook(ts, DAY);
+  assert.equal(v.streak, 3);
+  assert.equal(v.thisWeek, 4); // Monday 7 Dec to Friday 11 Dec
+  assert.equal(v.doneThisYear, 4);
+  assert.equal(v.groups[0].day, DAY);
+  assert.deepEqual(logbook(ts, DAY, "L").groups.map((g) => g.day), ["2026-12-09"]);
+  // Nothing yet today: the streak still counts up to yesterday.
+  assert.equal(logbook(ts.slice(1), DAY).streak, 2);
 });

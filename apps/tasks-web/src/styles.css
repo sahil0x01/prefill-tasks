@@ -393,3 +393,10 @@ html {
 
 .safe-bottom { padding-bottom: env(safe-area-inset-bottom); }
 .safe-top { padding-top: env(safe-area-inset-top); }
+
+/* Load and heatmap tiles: none, a few, more, a lot. */
+.lv-0 { background: var(--color-card); border: 1px solid var(--color-off); }
+.lv-1 { background: radial-gradient(var(--color-ink) 0.8px, transparent 1px) 0 0 / 3px 3px, var(--color-paper); border: 1px solid var(--color-ink); }
+.lv-2 { background: conic-gradient(var(--color-ink) 25%, transparent 0 50%, var(--color-ink) 0 75%, transparent 0) 0 0 / 4px 4px, var(--color-paper); border: 1px solid var(--color-ink); }
+.lv-3 { background: var(--color-ink); border: 1px solid var(--color-ink); }
+.lv-out { visibility: hidden; }

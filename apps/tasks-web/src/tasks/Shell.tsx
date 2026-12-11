@@ -7,8 +7,9 @@ import { QuickAdd, type QuickDefaults } from "./QuickAdd";
 import { Sidebar, SyncLine } from "./Sidebar";
 import { useTasks, type Backend } from "./store";
 import type { RowContext } from "./TaskRow";
-import { ListScreen, ListsScreen, Soon, TodayScreen } from "./Views";
-import { counts as countAll, inList, sortLists, tagNames, today as todayOf, viewFromPath, viewPath, withTag, type View } from "./views";
+import { LogbookScreen, UpcomingScreen } from "./Timeline";
+import { ListScreen, ListsScreen, TodayScreen } from "./Views";
+import { counts as countAll, inList, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
 /** How long a completed task stays in place with Undo before it moves away. */
 const UNDO_MS = 4000;
@@ -125,11 +126,16 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
     return null;
   }, [store.tasks, view, recent]);
 
+  const [logList, setLogList] = useState<string | null>(null);
+  const upcomingView = useMemo(() => (view.kind === "upcoming" ? upcomingOf(store.tasks, day, 14, recent) : null), [store.tasks, view.kind, day, recent]);
+  const logbookView = useMemo(() => (view.kind === "logbook" ? logbookOf(store.tasks, day, logList) : null), [store.tasks, view.kind, day, logList]);
+
   /** The rows on screen, top to bottom, for J and K. */
   const visible = useMemo(() => {
     if (view.kind === "today") return [...todayView.overdue, ...todayView.due].map((t) => t.id);
+    if (upcomingView) return upcomingView.groups.flatMap((g) => g.tasks.map((t) => t.id));
     return listView ? listView.open.map((t) => t.id) : [];
-  }, [view, todayView, listView]);
+  }, [view, todayView, listView, upcomingView]);
 
   /** New tasks land where you are: due today on Today, in the list you have open. */
   const defaults = (): QuickDefaults => {
@@ -252,11 +258,21 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
       break;
     case "upcoming":
       title = "Upcoming";
-      body = <Soon title="Upcoming" text="Everything with a date, day by day for the next weeks." />;
+      body = <UpcomingScreen v={upcomingView!} ctx={ctx} day={day} />;
       break;
     case "logbook":
       title = "Logbook";
-      body = <Soon title="Logbook" text="Everything you've finished, newest first." />;
+      body = (
+        <LogbookScreen
+          v={logbookView!}
+          day={day}
+          lists={lists}
+          list={logList}
+          setList={setLogList}
+          listName={listName}
+          onReopen={(id) => store.setDone(id, false)}
+        />
+      );
       break;
   }
 
