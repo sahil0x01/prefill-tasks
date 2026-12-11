@@ -1,0 +1,7 @@
+packages:
+  - "apps/*-web"
+  - "packages/*"
+
+# Install scripts pnpm may run. esbuild's only checks its binary; Vite 8 builds with Rolldown.
+allowBuilds:
+  esbuild: false

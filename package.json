@@ -1,0 +1,11 @@
+{
+  "name": "prefill-tasks",
+  "private": true,
+  "packageManager": "pnpm@12.21.0",
+  "scripts": {
+    "dev": "pnpm --filter @prefill/tasks-web dev",
+    "build": "pnpm --filter @prefill/tasks-web build",
+    "test": "pnpm --filter @prefill/tasks-web test"
+  },
+  "license": "MIT"
+}

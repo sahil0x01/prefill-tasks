@@ -1,0 +1,64 @@
+# Production stack for tasks.prefill.here on the prefill VPS.
+#
+# Runs the Tasks app and the Tasks API. Both join the code stack's network
+# (prefill-code-prod_default), where:
+#   - the shared Caddy routes tasks.prefill.here to them (deploy/shared-caddy.Caddyfile)
+#   - the shared account service is `accounts-api`; Tasks asks it who is signed in and
+#     whether there is room on their plan before every write
+#   - the shared Postgres is `postgres`; Tasks' tables live in schema prefill_tasks
+#
+# Usage, from /opt/prefill-tasks (.env holds DATABASE_URL, ACCOUNTS_URL and ACCOUNTS_INTERNAL_SECRET, mode 600;
+# --env-file lets the build read VITE_SENTRY_DSN and TRACKER_ORIGIN from it too):
+#   docker compose --env-file .env -f deploy/compose.prod.yml up -d --build
+name: prefill-tasks-prod
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  # Service names must be unique on the shared network, hence the tasks- prefix.
+  tasks-app:
+    build:
+      context: ..
+      dockerfile: apps/tasks-web/Dockerfile
+      args:
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+    environment:
+      # the tracker's origin, e.g. https://bugs.example.com, so the page may send reports there
+      TRACKER_ORIGIN: ${TRACKER_ORIGIN:-}
+    image: prefill-tasks-app:local
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      shared:
+        aliases: [tasks-app]
+    security_opt:
+      - no-new-privileges:true
+
+  tasks-api:
+    build:
+      context: ..
+      dockerfile: apps/tasks-api/Dockerfile
+    image: prefill-tasks-api:local
+    restart: unless-stopped
+    logging: *logging
+    env_file: ../.env
+    environment:
+      BIND_ADDR: 0.0.0.0:8080
+      TRUST_PROXY: "true"
+      LOG_FORMAT: json
+    networks:
+      shared:
+        aliases: [tasks-api]
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  shared:
+    external: true
+    name: ${SHARED_NETWORK:-prefill-code-prod_default}

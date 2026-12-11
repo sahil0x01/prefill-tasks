@@ -1,0 +1,142 @@
+# prefill Tasks
+
+Tasks and lists, and a server that can't read them. Every task is encrypted in your browser
+before it's saved. One prefill account signs in to Tasks, Notes and Journal, and one plan
+covers all of them.
+
+## Layout
+
+| Path | |
+| --- | --- |
+| `apps/tasks-web` | The Tasks app (React 19, Vite, Tailwind v4). Crypto runs in a Web Worker with libsodium. Installable as a PWA on phones, tablets and desktops |
+| `apps/tasks-api` | Sync and file storage API (Rust, Axum, sqlx, Postgres). No accounts or billing of its own |
+| `deploy/` | Production compose file, Caddy site blocks, backup scripts |
+
+The stack is the same as prefill Notes and prefill Journal. Sign-in, the plan, billing and
+the storage count live in the shared **prefill account service**
+([prefill-accounts](https://github.com/sahil0x01/prefill-accounts)).
+
+## Database
+
+Tasks keeps its tables in schema `prefill_tasks` of the shared prefill Postgres, reached
+through its own login role. The API sets `search_path` to `DATABASE_SCHEMA` (default
+`prefill_tasks`) on every connection and runs its migrations there. There are two tables,
+`records` and `blobs`, and no users table: a person is the account service's user id.
+
+```sql
+CREATE ROLE prefill_tasks LOGIN PASSWORD '<strong password>';
+CREATE SCHEMA prefill_tasks AUTHORIZATION prefill_tasks;
+```
+
+## Development
+
+```bash
+cp .env.example .env
+docker compose -f deploy/compose.yml up -d          # Postgres on :5436
+docker exec -i prefill-tasks-postgres-1 psql -U prefill -d prefill <<'SQL'
+CREATE ROLE prefill_tasks LOGIN PASSWORD 'prefill_tasks_dev';
+CREATE SCHEMA prefill_tasks AUTHORIZATION prefill_tasks;
+SQL
+cargo run -p tasks-api       # API on :8083, runs migrations in prefill_tasks
+pnpm install && pnpm dev     # the app on :5183
+```
+
+Sign-in needs the account service running too (`ACCOUNTS_URL`, default
+`http://127.0.0.1:8081`). The dev server splits `/api` the way production's Caddy does:
+`/api/records`, `/api/blobs` and `/api/health` go to Tasks, everything else under `/api` to
+the account service (set `ACCOUNTS_DEV_URL` to move it). Ports differ from Notes and
+Journal, so all three can run side by side.
+
+## Tests
+
+```bash
+cargo test -p tasks-api      # API units
+TEST_DATABASE_URL=postgres://prefill@localhost:5436/prefill cargo test -p tasks-api
+                             # also the storage-limit tests, against a real Postgres and a
+                             # stand-in account service
+pnpm test                    # real libsodium: login, password change, recovery
+```
+
+## How it works
+
+**Accounts and keys.** The same zero-knowledge scheme as Notes and Journal, run by the account
+service. The browser turns the password into keys with Argon2id; only the auth key is sent.
+A random account key encrypts everything and is stored wrapped twice, by the wrap key and by
+the recovery key. Unlocked keys live only in the Web Worker. The account service sets the
+`session` cookie for the prefill domain, so one sign-in covers every app; Tasks' API asks
+the account service whose session it is (cached for 30 seconds).
+
+**Records.** Everything is a *record*: an id, a version and a ciphertext. A list, a task with
+its subtasks, a tag and a saved view are all inside the ciphertext, sealed with the account
+key and bound to the record id. The server sees neither content nor structure: not which list
+a task is in, not its due date.
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/records?since=N` | Encrypted records changed after change-feed position N (paged) |
+| `PUT /api/records/{id}` `{base_version, ciphertext}` | Create (`base_version` 0) or update; `409 version_conflict`, `402 storage_full`, `403 email_unverified` |
+| `DELETE /api/records/{id}?base_version=N` | Delete a record and free its storage |
+| `POST /api/blobs` … | Attached files, encrypted and uploaded straight to R2 (optional) |
+
+**Storage and the plan.** One plan covers every prefill app, so the limit is account-wide and
+only the account service can enforce it. Tasks keeps no counter of its own:
+
+1. Before a write that grows what someone stores, Tasks holds a per-person lock and
+   *reserves* the extra bytes with the account service. A full account gets `402
+   storage_full` and nothing is written. If the account service can't be reached, the write
+   is refused (`503`) rather than written uncounted.
+2. If the write then fails, the reservation is given back.
+3. After a write that shrinks or deletes, Tasks *releases* the freed bytes. Shrinking and
+   deleting always work, even on a full account.
+4. Every hour Tasks sends the exact total it holds for each recently active person (and for
+   anyone whose release failed), so a lost message can't leave the count wrong for long.
+
+The tests in `apps/tasks-api/src/limit_tests.rs` cover each of these, plus storage used in
+other apps counting against the same limit, and parallel writes that can't overshoot it.
+
+### The account service contract
+
+What Tasks calls, over the private network, with `Authorization: Bearer
+{ACCOUNTS_INTERNAL_SECRET}`:
+
+| Call | Answer |
+| --- | --- |
+| `GET /internal/session` with `X-Session-Token: <cookie value>` | `200 {"user": {"id", "email_verified"}, "plan": {"id", "storage_limit_bytes"}}`, `401` if unknown |
+| `POST /internal/usage/reserve` `{"user_id", "product": "tasks", "delta_bytes"}` | `200 {"used_bytes", "limit_bytes"}`, `402 {"error": "storage_full"}` |
+| `POST /internal/usage/release` (same body) | `200 {"used_bytes", "limit_bytes"}` |
+| `PUT /internal/usage/{user_id}/tasks` `{"bytes"}` | `200 {"used_bytes", "limit_bytes"}` |
+
+What Tasks answers for the account service (same bearer secret; never routed publicly):
+
+| Call | |
+| --- | --- |
+| `GET /internal/usage/{user_id}` | `{"bytes"}`: the exact total Tasks stores for that person |
+| `POST /internal/users/{user_id}/purge` | Deletes everything Tasks holds for that person (account deletion) |
+
+## Production
+
+Production runs on the prefill VPS at <https://tasks.prefill.here>, next to the other stacks.
+Tasks brings no Caddy or Postgres of its own:
+
+- `deploy/compose.prod.yml` runs `tasks-app` (static files behind a small Caddy with a strict
+  CSP, `deploy/app.Caddyfile`) and `tasks-api` on the code stack's network.
+- The shared Caddy (`deploy/shared-caddy.Caddyfile`) routes Tasks' own API paths to
+  `tasks-api`, the account paths (`/api/auth/*`, `/api/account*`, `/api/billing/*`,
+  `/api/me`) to `accounts-api`, `/bugs/*` to Bugsink and everything else to `tasks-app`.
+  `/internal/*` is never routed.
+
+On the server, `/opt/prefill-tasks/.env` (mode 600) holds `DATABASE_URL`, `ACCOUNTS_URL`
+and `ACCOUNTS_INTERNAL_SECRET`, plus the optional Bugsink and R2 settings in `.env.example`.
+
+```bash
+cd /opt/prefill-tasks && git pull --ff-only
+docker compose --env-file .env -f deploy/compose.prod.yml up -d --build
+curl -fsS https://tasks.prefill.here/api/health
+```
+
+**Backups.** `deploy/backup.sh` dumps the Tasks schema and keeps the newest 14;
+`deploy/restore-check.sh` restores one into a throwaway database and counts what came back.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

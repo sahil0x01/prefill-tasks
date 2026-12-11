@@ -1,0 +1,24 @@
+# Local development only: a stand-in for the shared Postgres on the VPS.
+#   docker compose -f deploy/compose.yml up -d
+# Production is deploy/compose.prod.yml.
+name: prefill-tasks
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: prefill
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-prefill}
+      POSTGRES_DB: prefill
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5436}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prefill"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
