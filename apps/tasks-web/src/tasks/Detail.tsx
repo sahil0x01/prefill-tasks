@@ -1,0 +1,334 @@
+import { useEffect, useRef, useState } from "react";
+import { cleanTag } from "./quick";
+import { dueLabel, timeLabel } from "./dates";
+import { Back, Close, Menu, Plus, Swatch, Tick } from "./pixels";
+import { PATTERNS, type Entry, type List, type Priority, type Subtask, type Task } from "./types";
+import { remindLabel, repeatLabel } from "./when";
+import type { PickerFocus } from "./DatePicker";
+
+export type DetailFocus = "title" | "list" | "tag" | null;
+
+function ago(ms: number): string {
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+/** A textarea that grows with its text. */
+function Grow(props: React.TextareaHTMLAttributes<HTMLTextAreaElement> & { inputRef?: React.Ref<HTMLTextAreaElement> }) {
+  const { inputRef, ...rest } = props;
+  const local = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    const el = local.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [rest.value]);
+  return (
+    <textarea
+      rows={1}
+      {...rest}
+      ref={(el) => {
+        local.current = el;
+        if (typeof inputRef === "function") inputRef(el);
+        else if (inputRef) (inputRef as React.MutableRefObject<HTMLTextAreaElement | null>).current = el;
+      }}
+    />
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex min-h-10 items-center gap-3 border-b border-row py-1 max-md:min-h-[52px] max-md:px-4">
+      <span className="w-20 flex-none font-mono text-[12px] text-muted">{label}</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{children}</div>
+    </div>
+  );
+}
+
+const pick = "flex items-center gap-2 text-left text-[14px] underline decoration-hair decoration-2 underline-offset-4 hover:decoration-ink";
+
+/**
+ * Everything about one task: a panel beside the list on wider screens, its own page on phones.
+ * Every change saves as you make it.
+ */
+export function Detail({
+  task,
+  lists,
+  today,
+  phone,
+  focus,
+  onEdit,
+  onToggle,
+  onDelete,
+  onDuplicate,
+  onTag,
+  onPick,
+  onClose,
+}: {
+  task: Entry<Task>;
+  lists: Entry<List>[];
+  today: string;
+  phone: boolean;
+  focus: DetailFocus;
+  onEdit: (patch: Partial<Task>) => void;
+  onToggle: () => void;
+  onDelete: () => void;
+  onDuplicate: () => void;
+  onTag: (name: string) => void;
+  onPick: (focus: PickerFocus) => void;
+  onClose: () => void;
+}) {
+  const t = task.data;
+  const done = t.done !== null;
+  const [newTag, setNewTag] = useState("");
+  const [newSub, setNewSub] = useState("");
+  const [menu, setMenu] = useState(false);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLSelectElement>(null);
+  const tagRef = useRef<HTMLInputElement>(null);
+  const subRefs = useRef(new Map<string, HTMLInputElement>());
+
+  useEffect(() => {
+    if (focus === "title") titleRef.current?.focus();
+    if (focus === "list") listRef.current?.focus();
+    if (focus === "tag") tagRef.current?.focus();
+  }, [focus, task.id]);
+
+  const list = lists.find((l) => l.id === t.list);
+  const subs = t.subtasks;
+  const setSubs = (next: Subtask[]) => onEdit({ subtasks: next });
+  const addSub = () => {
+    const title = newSub.trim();
+    if (!title) return;
+    setSubs([...subs, { id: crypto.randomUUID(), title, done: false }]);
+    setNewSub("");
+  };
+  const addTag = () => {
+    const tag = cleanTag(newTag);
+    if (tag && !t.tags.includes(tag)) onEdit({ tags: [...t.tags, tag] });
+    setNewTag("");
+  };
+  const stop = (e: React.KeyboardEvent) => {
+    // Typing in a field never reaches the list's shortcuts; Esc leaves the field first.
+    e.stopPropagation();
+    if (e.key === "Escape") (e.currentTarget as HTMLElement).blur?.();
+  };
+
+  const due = t.due ? `${dueLabel(t.due, today)}${t.time ? `, ${timeLabel(t.time)}` : ""}` : "No date";
+
+  return (
+    <aside aria-label="Task detail" className={phone ? "flex min-h-0 flex-1 flex-col overflow-y-auto bg-paper" : "flex h-full w-[400px] flex-none flex-col overflow-y-auto border-l border-ink bg-card"}>
+      <div className={`flex items-center gap-2 ${phone ? "safe-top px-2 pt-2" : "border-b border-hair px-4 py-2.5"}`}>
+        {phone ? (
+          <button type="button" onClick={onClose} className="flex h-11 items-center gap-1.5 px-2 text-[15px]">
+            <Back /> {list ? list.data.name : "Inbox"}
+          </button>
+        ) : (
+          <span className="flex items-center gap-2 font-mono text-[12px] text-muted">
+            {list && <Swatch pattern={PATTERNS[list.data.pattern % PATTERNS.length]} size={10} />}
+            {list ? list.data.name || "Untitled list" : "Inbox"}
+          </span>
+        )}
+        <span className="relative ml-auto">
+          <button type="button" aria-label="More actions" aria-expanded={menu} onClick={() => setMenu((m) => !m)} className="grid size-9 place-items-center max-md:size-11">
+            <Menu />
+          </button>
+          {menu && (
+            <div role="menu" className="absolute right-0 top-full z-10 w-44 border border-ink bg-card py-1 shadow-[3px_3px_0_var(--color-ink)]" onMouseLeave={() => setMenu(false)}>
+              <button type="button" role="menuitem" className="block w-full px-3 py-2 text-left text-[14px] hover:bg-paper" onClick={() => (setMenu(false), onDuplicate())}>
+                Duplicate
+              </button>
+              <button type="button" role="menuitem" className="flex w-full items-center justify-between px-3 py-2 text-left text-[14px] hover:bg-paper" onClick={() => (setMenu(false), onDelete())}>
+                Delete <span className="kbd">Del</span>
+              </button>
+            </div>
+          )}
+        </span>
+        {!phone && (
+          <button type="button" aria-label="Close detail" onClick={onClose} className="grid size-9 place-items-center">
+            <Close />
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-start gap-2 px-4 pb-3 pt-4 max-md:pl-2">
+        <button type="button" className="cb mt-0.5" aria-pressed={done} aria-label={done ? "Mark not done" : "Complete this task"} onClick={onToggle}>
+          {done && <Tick />}
+        </button>
+        <Grow
+          inputRef={titleRef}
+          aria-label="Title"
+          value={t.title}
+          onChange={(e) => onEdit({ title: e.target.value.replace(/\n/g, " ") })}
+          onKeyDown={(e) => {
+            stop(e);
+            if (e.key === "Enter") e.preventDefault();
+          }}
+          placeholder="Untitled"
+          className={`min-w-0 flex-1 resize-none bg-transparent text-[20px] font-semibold leading-[1.3] tracking-[-0.01em] outline-none max-md:text-[24px] ${done ? "text-muted line-through decoration-2" : ""}`}
+        />
+      </div>
+
+      <div className="px-4 max-md:px-0">
+        <Field label="List">
+          <select
+            ref={listRef}
+            aria-label="List"
+            value={t.list}
+            onChange={(e) => onEdit({ list: e.target.value })}
+            onKeyDown={stop}
+            className="h-8 max-w-full border border-hair bg-transparent px-1.5 text-[14px] hover:border-ink focus:border-ink"
+          >
+            <option value="">Inbox</option>
+            {lists.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.data.name || "Untitled list"}
+              </option>
+            ))}
+          </select>
+          <span className="kbd ml-auto">M</span>
+        </Field>
+        <Field label="Due">
+          <button type="button" className={pick} onClick={() => onPick("date")}>
+            <span className={t.due && t.due < today && !done ? "late" : ""}>{due}</span>
+          </button>
+          <span className="kbd ml-auto">D</span>
+        </Field>
+        <Field label="Repeat">
+          <button type="button" className={pick} onClick={() => onPick("repeat")} disabled={!t.due}>
+            {repeatLabel(t.repeat, t.due)}
+          </button>
+          <span className="kbd ml-auto">R</span>
+        </Field>
+        <Field label="Reminder">
+          <button type="button" className={pick} onClick={() => onPick("remind")} disabled={!t.due}>
+            {t.due ? remindLabel(t.remind, t.time) : "None"}
+          </button>
+          <span className="kbd ml-auto">B</span>
+        </Field>
+        <Field label="Tags">
+          {t.tags.map((g) => (
+            <span key={g} className="tag-chip flex items-center gap-1">
+              <button type="button" onClick={() => onTag(g)}>{`#${g}`}</button>
+              <button type="button" aria-label={`Remove tag ${g}`} onClick={() => onEdit({ tags: t.tags.filter((x) => x !== g) })} className="grid size-4 place-items-center">
+                <Close size={8} />
+              </button>
+            </span>
+          ))}
+          <input
+            ref={tagRef}
+            aria-label="Add tag"
+            value={newTag}
+            onChange={(e) => setNewTag(e.target.value)}
+            onKeyDown={(e) => {
+              stop(e);
+              if (e.key === "Enter" || e.key === ",") (e.preventDefault(), addTag());
+              if (e.key === "Backspace" && !newTag && t.tags.length) onEdit({ tags: t.tags.slice(0, -1) });
+            }}
+            onBlur={addTag}
+            placeholder="Add tag"
+            className="h-7 w-24 min-w-0 flex-1 bg-transparent font-mono text-[12.5px] outline-none placeholder:text-muted"
+          />
+          <span className="kbd">T</span>
+        </Field>
+        <Field label="Priority">
+          <div role="radiogroup" aria-label="Priority" className="flex border border-ink font-mono text-[12px]">
+            {(["None", "!", "!!", "!!!"] as const).map((label, i) => (
+              <button
+                key={label}
+                type="button"
+                role="radio"
+                aria-checked={t.priority === i}
+                onClick={() => onEdit({ priority: i as Priority })}
+                className="h-7 min-w-9 border-r border-ink px-2 last:border-r-0 aria-checked:bg-ink aria-checked:text-paper max-md:h-10 max-md:min-w-12"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <span className="kbd ml-auto">0–3</span>
+        </Field>
+      </div>
+
+      <section aria-labelledby="sub-h" className="px-4 pt-5 max-md:px-0">
+        <h2 id="sub-h" className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold max-md:px-4 max-md:font-mono max-md:font-normal max-md:text-muted">
+          Subtasks {subs.length > 0 && <span className="font-mono font-normal text-muted">{`${subs.filter((s) => s.done).length}/${subs.length}`}</span>}
+        </h2>
+        <ul>
+          {subs.map((s, i) => (
+            <li key={s.id} className="flex items-center gap-2.5 border-b border-row py-1 max-md:px-4">
+              <button
+                type="button"
+                className="cb small"
+                aria-pressed={s.done}
+                aria-label={(s.done ? "Mark not done: " : "Complete: ") + s.title}
+                onClick={() => setSubs(subs.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)))}
+              >
+                {s.done && <Tick size={10} />}
+              </button>
+              <input
+                ref={(el) => void (el ? subRefs.current.set(s.id, el) : subRefs.current.delete(s.id))}
+                aria-label="Subtask"
+                value={s.title}
+                onChange={(e) => setSubs(subs.map((x) => (x.id === s.id ? { ...x, title: e.target.value } : x)))}
+                onKeyDown={(e) => {
+                  stop(e);
+                  if (e.key === "Backspace" && s.title === "") {
+                    e.preventDefault();
+                    setSubs(subs.filter((x) => x.id !== s.id));
+                    subRefs.current.get(subs[i - 1]?.id)?.focus();
+                  }
+                  if (e.key === "Enter") (e.preventDefault(), document.getElementById("new-sub")?.focus());
+                }}
+                className={`h-8 min-w-0 flex-1 bg-transparent text-[14px] outline-none max-md:h-11 max-md:text-[15px] ${s.done ? "text-muted line-through" : ""}`}
+              />
+              <button type="button" aria-label={`Delete subtask ${s.title}`} onClick={() => setSubs(subs.filter((x) => x.id !== s.id))} className="grid size-7 place-items-center text-muted hover:text-ink">
+                <Close size={8} />
+              </button>
+            </li>
+          ))}
+          <li className="flex items-center gap-2.5 py-1 max-md:px-4">
+            <span className="grid w-[18px] place-items-center text-muted">
+              <Plus />
+            </span>
+            <input
+              id="new-sub"
+              aria-label="Add subtask"
+              value={newSub}
+              onChange={(e) => setNewSub(e.target.value)}
+              onKeyDown={(e) => {
+                stop(e);
+                if (e.key === "Enter") (e.preventDefault(), addSub());
+              }}
+              onBlur={addSub}
+              placeholder="Add subtask"
+              enterKeyHint="enter"
+              className="h-8 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted max-md:h-11 max-md:text-[15px]"
+            />
+          </li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="notes-h" className="px-4 pt-5">
+        <h2 id="notes-h" className="mb-1.5 text-[13px] font-semibold max-md:font-mono max-md:font-normal max-md:text-muted">
+          Notes
+        </h2>
+        <Grow
+          aria-labelledby="notes-h"
+          value={t.notes}
+          onChange={(e) => onEdit({ notes: e.target.value })}
+          onKeyDown={stop}
+          placeholder="Add notes"
+          className="min-h-24 w-full resize-none border border-hair bg-transparent p-2.5 text-[14px] leading-[1.55] outline-none focus:border-ink max-md:text-[15px]"
+        />
+      </section>
+
+      <p className="mt-auto px-4 pb-4 pt-6 font-mono text-[12px] text-muted max-md:pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {`Encrypted on this device · created ${ago(t.created)}${t.updated - t.created > 2000 ? ` · edited ${ago(t.updated)}` : ""}`}
+      </p>
+    </aside>
+  );
+}

@@ -4,6 +4,9 @@ export type Priority = 0 | 1 | 2 | 3;
 
 export type Subtask = { id: string; title: string; done: boolean };
 
+/** Every `every` days, weeks, months or years; `weekdays` skips Saturday and Sunday. */
+export type Repeat = { every: number; unit: "day" | "week" | "month" | "year"; weekdays?: boolean };
+
 export type Task = {
   type: "task";
   title: string;
@@ -15,6 +18,10 @@ export type Task = {
   /** "18:00" on the due day, or null. */
   time: string | null;
   priority: Priority;
+  /** Finishing it makes the next one, this far from its due day. */
+  repeat: Repeat | null;
+  /** Minutes before the due time to remind; 0 is at the time. Null for none. */
+  remind: number | null;
   tags: string[];
   subtasks: Subtask[];
   /** When it was completed (ms), or null while open. */
@@ -60,6 +67,8 @@ export function normalize(v: unknown): Content | null {
       list: "",
       due: null,
       time: null,
+      repeat: null,
+      remind: null,
       tags: [],
       subtasks: [],
       done: null,
@@ -78,7 +87,7 @@ export const isList = (e: Entry): e is Entry<List> => e.data.type === "list";
 
 export function newTask(fields: Partial<Task> & { title: string }): Task {
   const now = Date.now();
-  return { type: "task", notes: "", list: "", due: null, time: null, priority: 0, tags: [], subtasks: [], done: null, order: now, created: now, updated: now, ...fields };
+  return { type: "task", notes: "", list: "", due: null, time: null, priority: 0, repeat: null, remind: null, tags: [], subtasks: [], done: null, order: now, created: now, updated: now, ...fields };
 }
 
 /** The sidebar's swatches, in the order new lists take them. */

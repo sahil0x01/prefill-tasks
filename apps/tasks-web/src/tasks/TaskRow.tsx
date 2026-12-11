@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { dueLabel, timeLabel } from "./dates";
-import { Clock, PriorityBars, Tick } from "./pixels";
+import { Clock, PriorityBars, Repeat, Tick } from "./pixels";
 import type { Entry, Task } from "./types";
 
 export type RowContext = {
@@ -12,6 +12,8 @@ export type RowContext = {
   selected: string | null;
   onToggle: (id: string) => void;
   onSelect: (id: string) => void;
+  /** Opens the task's details. */
+  onOpen: (id: string) => void;
   onTag: (tag: string) => void;
   /** Hide the due date where the whole group shares it (Today). */
   hideDue?: boolean;
@@ -63,7 +65,7 @@ export const TaskRow = memo(function TaskRow({ task, ctx }: { task: Entry<Task>;
           ))}
         </span>
       )}
-      <span className="min-w-0 flex-1 py-2 text-[14.5px] leading-[1.35] md:py-0 max-md:text-[15px]">
+      <span className="min-w-0 flex-1 cursor-default py-2 text-[14.5px] leading-[1.35] md:py-0 max-md:text-[15px]" onClick={() => ctx.onOpen(task.id)}>
         <span className={justDone ? "strike" : done ? "struck" : ""}>{t.title || "Untitled"}</span>
         {/* On phones the details sit under the title. */}
         <Meta task={task} ctx={ctx} list={list} late={late} subDone={subDone} justDone={justDone} className="mt-1 flex md:hidden" />
@@ -102,6 +104,11 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
           #{tag}
         </button>
       ))}
+      {t.repeat && (
+        <span role="img" aria-label="Repeats" className="flex">
+          <Repeat />
+        </span>
+      )}
       {list && <span>{list}</span>}
       {showDue && <span className={late ? "late" : ""}>{dueLabel(t.due!, ctx.today)}</span>}
       {t.time && (

@@ -15,6 +15,8 @@ export default defineConfig(({ mode }) => {
     proxy: {
       "/api/records": TASKS_API,
       "/api/blobs": TASKS_API,
+      "/api/reminders": TASKS_API,
+      "/api/push": TASKS_API,
       "/api/health": TASKS_API,
       "/api": ACCOUNTS,
     },

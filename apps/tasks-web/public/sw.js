@@ -2,7 +2,7 @@
 // It only ever stores the app's own code (hashed /assets/*, icons) and the last app shell.
 // Tasks are never cached here: they come from /api, encrypted, and this worker never touches /api.
 // Anything that isn't the app is left to the network.
-const VERSION = "v1";
+const VERSION = "v2";
 const ASSETS = `prefill-tasks-assets-${VERSION}`;
 const SHELL = `prefill-tasks-shell-${VERSION}`;
 const SHELL_KEY = "/__app-shell";
@@ -62,6 +62,37 @@ self.addEventListener("fetch", (e) => {
         return hit;
       }
       return fresh;
+    }),
+  );
+});
+
+// Reminders. The server sends an empty push at a reminder's time: it can't read which task it
+// is, so neither can this worker. The app, once open, shows the task itself.
+self.addEventListener("push", (e) => {
+  e.waitUntil(
+    self.registration.showNotification("prefill tasks", {
+      body: "A task is due.",
+      tag: "prefill-tasks-reminder",
+      renotify: true,
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      data: { url: "/today" },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || "/today";
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if (new URL(c.url).origin === location.origin && "focus" in c) {
+          c.navigate(url).catch(() => {});
+          return c.focus();
+        }
+      }
+      return self.clients.openWindow(url);
     }),
   );
 });

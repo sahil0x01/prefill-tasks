@@ -131,6 +131,7 @@ impl Harness {
             limits: Arc::new(Limits::new()),
             accounts: Arc::new(Accounts::new(format!("http://{accounts_addr}"), SECRET.into())),
             drift: Arc::new(usage::Drift::default()),
+            push: None,
             store: None,
         };
         let api = format!("http://{}", serve(crate::router(state.clone())).await);
@@ -309,4 +310,75 @@ async fn no_session_no_write() {
         .await
         .unwrap();
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+// ── reminders: they ride along with records but never count as storage
+
+async fn remind(h: &Harness, id: Uuid, at: Option<i64>) -> StatusCode {
+    h.http
+        .put(format!("{}/api/reminders/{id}", h.api))
+        .header("cookie", format!("session={TOKEN}"))
+        .json(&json!({ "fire_at": at }))
+        .send()
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn pending(h: &Harness) -> Vec<Value> {
+    h.http
+        .get(format!("{}/api/reminders", h.api))
+        .header("cookie", format!("session={TOKEN}"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn reminders_only_for_your_own_records_and_gone_with_them() {
+    let Some(h) = Harness::new(10_000, 0).await else { return };
+    let at = chrono::Utc::now().timestamp_millis() + 3_600_000;
+    assert_eq!(remind(&h, Uuid::new_v4(), Some(at)).await, StatusCode::NOT_FOUND);
+    let id = Uuid::new_v4();
+    assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
+    assert_eq!(remind(&h, id, Some(at)).await, StatusCode::OK);
+    assert_eq!(pending(&h).await.len(), 1);
+    assert_eq!(h.tasks_in_ledger(), 100, "a reminder is not storage");
+    assert_eq!(h.delete(id, 1).await.0, StatusCode::OK);
+    assert!(pending(&h).await.is_empty(), "deleting a task takes its reminder");
+}
+
+#[tokio::test]
+async fn due_reminders_are_sent_once() {
+    let Some(h) = Harness::new(10_000, 0).await else { return };
+    let id = Uuid::new_v4();
+    assert_eq!(h.put(id, 0, 100).await.0, StatusCode::OK);
+    let past = chrono::Utc::now().timestamp_millis() - 1000;
+    assert_eq!(remind(&h, id, Some(past)).await, StatusCode::OK);
+    crate::reminders::send_due(&h.state).await.unwrap();
+    assert!(pending(&h).await.is_empty());
+    // Setting the same time again doesn't send it twice; a new time does.
+    assert_eq!(remind(&h, id, Some(past)).await, StatusCode::OK);
+    assert!(pending(&h).await.is_empty());
+    assert_eq!(remind(&h, id, Some(past + 60_000)).await, StatusCode::OK);
+    assert_eq!(pending(&h).await.len(), 1);
+    assert_eq!(remind(&h, id, None).await, StatusCode::OK);
+    assert!(pending(&h).await.is_empty());
+}
+
+#[tokio::test]
+async fn push_subscriptions_only_for_browser_push_services() {
+    let Some(h) = Harness::new(10_000, 0).await else { return };
+    let sub = |endpoint: &'static str| {
+        h.http
+            .post(format!("{}/api/push/subscriptions", h.api))
+            .header("cookie", format!("session={TOKEN}"))
+            .json(&json!({ "endpoint": endpoint }))
+            .send()
+    };
+    assert_eq!(sub("https://fcm.googleapis.com/fcm/send/abc").await.unwrap().status(), StatusCode::OK);
+    assert_eq!(sub("https://internal.example/hook").await.unwrap().status(), StatusCode::BAD_REQUEST);
 }

@@ -1,4 +1,6 @@
 // The task model's pure parts, run with Node's test runner: `pnpm --filter @prefill/tasks-web test`.
+import { diff, wanted } from "./remindPlan.ts";
+import { nextDue, parseWhen, repeatLabel } from "./when.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, dayKey, daysBetween, dueLabel, timeLabel } from "./dates.ts";
@@ -123,4 +125,45 @@ test("logbook: days in a row, this week and the year", () => {
   assert.deepEqual(logbook(ts, DAY, "L").groups.map((g) => g.day), ["2026-12-09"]);
   // Nothing yet today: the streak still counts up to yesterday.
   assert.equal(logbook(ts.slice(1), DAY).streak, 2);
+});
+
+test("typed dates: days, dates and times", () => {
+  // DAY is Friday 11 December 2026.
+  assert.deepEqual(parseWhen("fri 6pm", DAY), { due: "2026-12-18", time: "18:00" });
+  assert.deepEqual(parseWhen("today", DAY), { due: DAY, time: null });
+  assert.deepEqual(parseWhen("tomorrow at 9:30", DAY), { due: "2026-12-12", time: "09:30" });
+  assert.deepEqual(parseWhen("mon", DAY), { due: "2026-12-14", time: null });
+  assert.deepEqual(parseWhen("next week", DAY), { due: "2026-12-14", time: null });
+  assert.deepEqual(parseWhen("dec 18", DAY), { due: "2026-12-18", time: null });
+  assert.deepEqual(parseWhen("3 jan", DAY), { due: "2027-01-03", time: null });
+  assert.deepEqual(parseWhen("in 2 weeks", DAY), { due: "2026-12-25", time: null });
+  assert.deepEqual(parseWhen("6 pm", DAY), { due: DAY, time: "18:00" });
+  assert.deepEqual(parseWhen("18:00", DAY), { due: DAY, time: "18:00" });
+  assert.equal(parseWhen("fri with Sam", DAY), null);
+  assert.equal(parseWhen("6", DAY), null);
+  assert.equal(parseWhen("feb 30", DAY), null);
+});
+
+test("repeats: the next due day", () => {
+  assert.equal(nextDue(DAY, { every: 1, unit: "day" }), "2026-12-12");
+  assert.equal(nextDue(DAY, { every: 1, unit: "day", weekdays: true }), "2026-12-14");
+  assert.equal(nextDue(DAY, { every: 2, unit: "week" }), "2026-12-25");
+  assert.equal(nextDue("2027-01-31", { every: 1, unit: "month" }), "2027-02-28");
+  assert.equal(nextDue("2028-02-29", { every: 1, unit: "year" }), "2029-02-28");
+  assert.equal(repeatLabel({ every: 1, unit: "week" }, "2026-12-13"), "Weekly on Sunday");
+});
+
+test("reminders: only open, saved tasks with a time ahead go to the server", () => {
+  const now = new Date(2026, 11, 11, 8, 0).getTime();
+  const a = { ...task({ due: DAY, time: "10:00", remind: 0 }), version: 1 };
+  const b = { ...task({ due: DAY, remind: 30 }), version: 1 }; // no time: 9:00, minus 30 min
+  const done = { ...task({ due: DAY, time: "10:00", remind: 0, done: now }), version: 1 };
+  const unsaved = { ...task({ due: DAY, time: "10:00", remind: 0 }), version: 0 };
+  const past = { ...task({ due: "2026-12-10", time: "10:00", remind: 0 }), version: 1 };
+  const w = wanted([a, b, done, unsaved, past], now);
+  assert.deepEqual([...w.keys()], [a.id, b.id]);
+  assert.equal(w.get(b.id), new Date(2026, 11, 11, 8, 30).getTime());
+  const d = diff(new Map([[a.id, 1], ["gone", 5]]), w);
+  assert.deepEqual(d.set.map(([id]) => id), [a.id, b.id]);
+  assert.deepEqual(d.clear, ["gone"]);
 });

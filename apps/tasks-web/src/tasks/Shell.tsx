@@ -9,6 +9,10 @@ import { useTasks, type Backend } from "./store";
 import type { RowContext } from "./TaskRow";
 import { LogbookScreen, UpcomingScreen } from "./Timeline";
 import { ListScreen, ListsScreen, TodayScreen } from "./Views";
+import { DatePicker, type PickerFocus } from "./DatePicker";
+import { useReminderSync } from "./reminders";
+import { Detail, type DetailFocus } from "./Detail";
+import type { Priority, Task } from "./types";
 import { counts as countAll, inList, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
 /** How long a completed task stays in place with Undo before it moves away. */
@@ -26,8 +30,9 @@ function useDay(): string {
 
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; onSettings: () => void; onUsage?: (bytes: number) => void }) {
+export function TasksApp({ backend, onSettings, onUsage, remote = true }: { backend: Backend; onSettings: () => void; onUsage?: (bytes: number) => void; remote?: boolean }) {
   const store = useTasks(backend, onUsage);
+  useReminderSync(store.tasks, store.status === "ready", remote);
   const phone = usePhone();
   const day = useDay();
   const [view, setView] = useState<View>(() => viewFromPath(location.pathname));
@@ -36,6 +41,11 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
   const [recent, setRecent] = useState<ReadonlySet<string>>(new Set());
   const [lastDone, setLastDone] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [detailFocus, setDetailFocus] = useState<DetailFocus>(null);
+  const [picker, setPicker] = useState<{ id: string; focus: PickerFocus } | null>(null);
+  const [deleted, setDeleted] = useState<Task | null>(null);
+  const deletedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
   // ── navigation: each view has its own address, and Back works
@@ -43,6 +53,7 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
     if (viewPath(v) !== location.pathname) history.pushState(null, "", viewPath(v));
     setView(v);
     setSelected(null);
+    setOpen(null);
     document.querySelector("main")?.scrollTo(0, 0);
   }, []);
   useEffect(() => {
@@ -106,6 +117,34 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
   );
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
+  // ── deleting, with Undo for a few seconds (it comes back as a new copy)
+  const removeTask = useCallback(
+    (id: string) => {
+      const t = store.tasks.find((x) => x.id === id);
+      if (!t) return;
+      void store.removeTask(id);
+      setOpen((o) => (o === id ? null : o));
+      setSelected((s) => (s === id ? null : s));
+      setDeleted(t.data);
+      clearTimeout(deletedTimer.current);
+      deletedTimer.current = setTimeout(() => setDeleted(null), 6000);
+    },
+    [store],
+  );
+  const restore = () => {
+    if (!deleted) return;
+    const id = store.addTask(deleted);
+    setDeleted(null);
+    setSelected(id);
+  };
+  const duplicate = (id: string) => {
+    const t = store.tasks.find((x) => x.id === id);
+    if (!t) return;
+    const copy = store.addTask({ ...t.data, title: t.data.title, done: null, created: Date.now(), order: t.data.order + 0.5 });
+    setSelected(copy);
+    setOpen(copy);
+  };
+
   // ── what this view shows
   const ctx: RowContext = {
     today: day,
@@ -114,6 +153,7 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
     selected,
     onToggle: toggle,
     onSelect: setSelected,
+    onOpen: (id) => (setSelected(id), setOpen(id), setDetailFocus(null)),
     onTag: (name) => go({ kind: "tag", name }),
   };
 
@@ -148,7 +188,7 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
   const pendingG = useRef(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (quick || e.defaultPrevented || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (quick || picker || e.defaultPrevented || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       const k = e.key.toLowerCase();
       if (Date.now() - pendingG.current < 1200) {
@@ -189,8 +229,31 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
         case "z":
           if (lastDone) (e.preventDefault(), toggle(lastDone));
           break;
+        case "enter":
+          if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus("title"));
+          break;
+        case "d":
+        case "r":
+        case "b":
+          if (selected) (e.preventDefault(), setPicker({ id: selected, focus: k === "d" ? "date" : k === "r" ? "repeat" : "remind" }));
+          break;
+        case "m":
+        case "t":
+          if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus(k === "m" ? "list" : "tag"));
+          break;
+        case "0":
+        case "1":
+        case "2":
+        case "3":
+          if (selected) (e.preventDefault(), store.editTask(selected, { priority: Number(k) as Priority }));
+          break;
+        case "delete":
+        case "backspace":
+          if (selected) (e.preventDefault(), removeTask(selected));
+          break;
         case "escape":
-          setSelected(null);
+          if (open) setOpen(null);
+          else setSelected(null);
           break;
       }
     };
@@ -290,7 +353,55 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
     />
   );
 
+  const openTask = open ? store.tasks.find((t) => t.id === open) : undefined;
+  const detail = openTask && (
+    <Detail
+      key={openTask.id}
+      task={openTask}
+      lists={lists}
+      today={day}
+      phone={phone}
+      focus={detailFocus}
+      onEdit={(patch) => store.editTask(openTask.id, patch)}
+      onToggle={() => toggle(openTask.id)}
+      onDelete={() => removeTask(openTask.id)}
+      onDuplicate={() => duplicate(openTask.id)}
+      onTag={(name) => go({ kind: "tag", name })}
+      onPick={(focus) => setPicker({ id: openTask.id, focus })}
+      onClose={() => setOpen(null)}
+    />
+  );
+  const pickerTask = picker ? store.tasks.find((t) => t.id === picker.id) : undefined;
+  const datePicker = pickerTask && (
+    <DatePicker
+      title={pickerTask.data.title}
+      today={day}
+      focus={picker!.focus}
+      initial={{ due: pickerTask.data.due, time: pickerTask.data.time, repeat: pickerTask.data.repeat, remind: pickerTask.data.remind }}
+      onSet={(sched) => (store.editTask(pickerTask.id, sched), setPicker(null))}
+      onClose={() => setPicker(null)}
+    />
+  );
+  const toast = deleted && (
+    <div role="status" className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 border border-ink bg-ink px-4 py-2.5 text-[14px] text-paper shadow-[3px_3px_0_var(--color-hair)] max-md:bottom-24">
+      <span className="max-w-[40ch] truncate">{`Deleted "${deleted.title || "Untitled"}"`}</span>
+      <button type="button" onClick={restore} className="font-mono text-[13px] underline underline-offset-4">
+        Undo
+      </button>
+    </div>
+  );
+
   const quickAdd = quick && <QuickAdd defaults={quick} today={day} lists={lists} onAdd={(t) => store.addTask(t)} onClose={() => setQuick(null)} />;
+
+  if (phone && detail) {
+    return (
+      <div className="flex h-dvh flex-col bg-paper">
+        {detail}
+        {datePicker}
+        {toast}
+      </div>
+    );
+  }
 
   if (phone) {
     const tab = view.kind === "list" || view.kind === "tag" ? "lists" : view.kind;
@@ -328,6 +439,8 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
         </div>
         <PhoneTabs tab={tab} go={go} />
         {quickAdd}
+        {datePicker}
+        {toast}
       </div>
     );
   }
@@ -357,7 +470,10 @@ export function TasksApp({ backend, onSettings, onUsage }: { backend: Backend; o
           <div className="mx-auto flex w-full max-w-[880px] flex-col gap-8 px-10 pb-14 pt-9 max-lg:px-6">{body}</div>
         </main>
       </div>
+      {detail}
       {quickAdd}
+      {datePicker}
+      {toast}
     </div>
   );
 }

@@ -8,6 +8,7 @@ mod accounts;
 mod blobs;
 mod observe;
 mod records;
+mod reminders;
 mod s3;
 mod usage;
 mod util;
@@ -53,6 +54,8 @@ pub struct AppState {
     pub accounts: Arc<accounts::Accounts>,
     /// People whose storage count may need resending.
     pub drift: Arc<usage::Drift>,
+    /// None until a VAPID key is configured; reminders are then kept but not sent.
+    pub push: Option<Arc<reminders::Push>>,
     /// None until R2 (or another S3-compatible bucket) is configured.
     pub store: Option<Arc<s3::ObjectStore>>,
 }
@@ -100,6 +103,10 @@ fn router(state: AppState) -> Router {
                 .delete(records::delete)
                 .layer(axum::extract::DefaultBodyLimit::max(records::MAX_RECORD_BYTES * 4 / 3 + 4096)),
         )
+        .route("/api/reminders", get(reminders::list))
+        .route("/api/reminders/{id}", put(reminders::set))
+        .route("/api/push/key", get(reminders::key))
+        .route("/api/push/subscriptions", post(reminders::subscribe).delete(reminders::unsubscribe))
         .route("/api/blobs", get(blobs::info).post(blobs::reserve))
         .route("/api/blobs/{id}", get(blobs::download).delete(blobs::remove))
         .route("/api/blobs/{id}/commit", post(blobs::commit))
@@ -119,6 +126,10 @@ fn router(state: AppState) -> Router {
 }
 
 fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("vapid-keys") {
+        reminders::print_new_keys();
+        return Ok(());
+    }
     dotenvy::dotenv().ok();
     // The reporter starts before the runtime so it also sees panics in worker threads.
     let reporter = observe::init();
@@ -169,8 +180,10 @@ async fn run() -> anyhow::Result<()> {
         limits: Arc::new(Limits::new()),
         accounts: Arc::new(accounts::Accounts::from_env()?),
         drift: Arc::new(usage::Drift::default()),
+        push: reminders::Push::from_env()?.map(Arc::new),
         store: s3::ObjectStore::from_env()?.map(Arc::new),
     };
+    reminders::spawn_sender(state.clone());
     if let Some(store) = state.store.clone() {
         let state = state.clone();
         tokio::spawn(async move {

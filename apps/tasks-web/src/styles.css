@@ -400,3 +400,4 @@ html {
 .lv-2 { background: conic-gradient(var(--color-ink) 25%, transparent 0 50%, var(--color-ink) 0 75%, transparent 0) 0 0 / 4px 4px, var(--color-paper); border: 1px solid var(--color-ink); }
 .lv-3 { background: var(--color-ink); border: 1px solid var(--color-ink); }
 .lv-out { visibility: hidden; }
+.cb.small { width: 16px; height: 16px; }

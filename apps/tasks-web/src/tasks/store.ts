@@ -3,7 +3,9 @@ import { api, ApiError, errorMessage } from "../api";
 import { vault } from "../crypto/client";
 import { report } from "../report";
 import { normalize, type Content, type Entry, type List, type Task } from "./types";
-import { PATTERNS, newTask } from "./types";
+import { PATTERNS, newTask, type Repeat } from "./types";
+import { dayKey } from "./dates";
+import { nextDue } from "./when";
 
 export type Status = "loading" | "ready" | "error";
 /** `offline` means a write is waiting to retry; `error` carries why the server refused it. */
@@ -58,6 +60,8 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const chains = useRef(new Map<string, Promise<void>>());
   const cursor = useRef(0);
+  /** The next copy each just-finished repeating task made, so Undo can take it back. */
+  const spawned = useRef(new Map<string, { next: string; repeat: Repeat }>());
   const usage = useRef(onUsage);
   usage.current = onUsage;
   const reportedOpen = useRef(false);
@@ -229,8 +233,35 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
     },
     addTask: (fields: Partial<Task> & { title: string }) => create(newTask(fields)),
     editTask: (id: string, patch: Partial<Task>) => change<Task>(id, patch),
-    /** Completing stamps the time; undoing clears it. */
-    setDone: (id: string, done: boolean) => change<Task>(id, { done: done ? Date.now() : null }),
+    /**
+     * Completing stamps the time; undoing clears it. Finishing a repeating task makes the next
+     * one, which takes the repeat with it; undoing straight away takes that one back.
+     */
+    setDone: (id: string, done: boolean) => {
+      const t = entries.current.get(id)?.data;
+      if (!t || t.type !== "task") return;
+      if (done && t.done === null && t.repeat) {
+        const from = t.due ?? dayKey();
+        const copy = newTask({
+          ...t,
+          due: nextDue(from, t.repeat),
+          done: null,
+          subtasks: t.subtasks.map((s) => ({ ...s, done: false })),
+        });
+        spawned.current.set(id, { next: create(copy), repeat: t.repeat });
+        change<Task>(id, { done: Date.now(), repeat: null });
+        return;
+      }
+      const made = spawned.current.get(id);
+      if (!done && made) {
+        spawned.current.delete(id);
+        const next = entries.current.get(made.next)?.data;
+        if (next && next.type === "task" && next.done === null) void remove(made.next);
+        change<Task>(id, { done: null, repeat: made.repeat });
+        return;
+      }
+      change<Task>(id, { done: done ? Date.now() : null });
+    },
     removeTask: remove,
     addList: (name: string) => {
       const order = Math.max(0, ...lists.map((l) => l.data.order)) + 1;

@@ -171,7 +171,7 @@ pub async fn internal_purge(State(state): State<AppState>, headers: HeaderMap, P
     blobs::purge_user(&state, user).await?;
     let mut tx = state.db.begin().await.map_err(db_error)?;
     lock_user(&mut tx, user).await?;
-    for table in ["blobs", "records"] {
+    for table in ["blobs", "reminders", "push_subscriptions", "records"] {
         // Safe: the table names are fixed above.
         sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM {table} WHERE user_id = $1")))
             .bind(user)

@@ -1,0 +1,349 @@
+//! Reminders, sent as Web Push while the app is closed.
+//!
+//! The browser tells us *when* to remind about a record (and nothing else about it), and which
+//! push endpoints belong to the person. At that time we send each endpoint an empty push, signed
+//! with our VAPID key (RFC 8292). Empty means there is nothing to encrypt and nothing to leak:
+//! the service worker shows a plain "A task is due" and opens the app, which decrypts the rest.
+
+use std::{collections::HashMap, time::Duration};
+
+use axum::{
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    Json,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use chrono::{DateTime, Utc};
+use p256::ecdsa::{signature::Signer, Signature, SigningKey};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    accounts::{db_error, session_user},
+    util::ApiError,
+    AppState,
+};
+
+/// More than anyone needs; keeps one account from filling the table.
+const MAX_REMINDERS: i64 = 5000;
+const MAX_DEVICES: i64 = 20;
+/// A reminder this late (the server was down) is skipped rather than sent.
+const TOO_LATE: chrono::Duration = chrono::Duration::hours(12);
+
+/// Our VAPID key, from `VAPID_PRIVATE_KEY` (32 raw bytes, base64url). Without it reminders are
+/// still kept, but nothing is sent.
+pub struct Push {
+    key: SigningKey,
+    /// The uncompressed public key, base64url, as browsers want it for `applicationServerKey`.
+    public: String,
+    subject: String,
+    http: reqwest::Client,
+}
+
+impl Push {
+    pub fn from_env() -> anyhow::Result<Option<Self>> {
+        let Some(raw) = std::env::var("VAPID_PRIVATE_KEY").ok().filter(|v| !v.is_empty()) else {
+            tracing::warn!("VAPID_PRIVATE_KEY is not set: reminders are stored but no pushes are sent");
+            return Ok(None);
+        };
+        let bytes = URL_SAFE_NO_PAD.decode(raw.trim())?;
+        let key = SigningKey::from_slice(&bytes)?;
+        let subject = std::env::var("VAPID_SUBJECT").unwrap_or_else(|_| "mailto:support@prefill.here".into());
+        let http = reqwest::Client::builder().timeout(Duration::from_secs(10)).build()?;
+        Ok(Some(Self::new(key, subject, http)))
+    }
+
+    fn new(key: SigningKey, subject: String, http: reqwest::Client) -> Self {
+        let public = URL_SAFE_NO_PAD.encode(key.verifying_key().to_encoded_point(false).as_bytes());
+        Self { key, public, subject, http }
+    }
+
+    /// The `Authorization` header for one push service: a short-lived ES256 JWT for its origin.
+    fn authorization(&self, endpoint: &str, now: i64) -> String {
+        let aud = origin(endpoint).unwrap_or_default();
+        let header = URL_SAFE_NO_PAD.encode(br#"{"typ":"JWT","alg":"ES256"}"#);
+        let claims = serde_json::json!({ "aud": aud, "exp": now + 12 * 3600, "sub": self.subject });
+        let claims = URL_SAFE_NO_PAD.encode(claims.to_string());
+        let unsigned = format!("{header}.{claims}");
+        let sig: Signature = self.key.sign(unsigned.as_bytes());
+        format!("vapid t={unsigned}.{}, k={}", URL_SAFE_NO_PAD.encode(sig.to_bytes()), self.public)
+    }
+
+    /// Ok(true) when delivered, Ok(false) when the endpoint is gone for good (remove it).
+    async fn send(&self, endpoint: &str) -> Result<bool, reqwest::Error> {
+        let res = self
+            .http
+            .post(endpoint)
+            .header("Authorization", self.authorization(endpoint, Utc::now().timestamp()))
+            .header("TTL", "43200")
+            .header("Urgency", "high")
+            .header("Content-Length", "0")
+            .send()
+            .await?;
+        Ok(!matches!(res.status().as_u16(), 404 | 410))
+    }
+}
+
+/// "https://fcm.googleapis.com/fcm/send/abc" -> "https://fcm.googleapis.com"
+fn origin(endpoint: &str) -> Option<String> {
+    let rest = endpoint.strip_prefix("https://")?;
+    let host = rest.split('/').next()?;
+    Some(format!("https://{host}"))
+}
+
+/// Push endpoints we send to are the browsers' own push services, never any other address, so a
+/// subscription can't make this server call somewhere else.
+pub fn allowed_endpoint(endpoint: &str) -> bool {
+    if endpoint.len() > 1024 || endpoint.contains(['@', ' ', '\\']) {
+        return false;
+    }
+    let Some(rest) = endpoint.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.contains(':') {
+        return false;
+    }
+    host == "fcm.googleapis.com"
+        || host == "updates.push.services.mozilla.com"
+        || host == "web.push.apple.com"
+        || host.ends_with(".push.apple.com")
+        || host.ends_with(".notify.windows.com")
+}
+
+#[derive(Serialize)]
+pub struct Key {
+    public_key: String,
+}
+
+pub async fn key(State(state): State<AppState>) -> Result<Json<Key>, ApiError> {
+    match &state.push {
+        Some(p) => Ok(Json(Key { public_key: p.public.clone() })),
+        None => Err(ApiError(StatusCode::NOT_FOUND, "push_off")),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct Subscription {
+    endpoint: String,
+}
+
+#[derive(Serialize)]
+pub struct Done {
+    ok: bool,
+}
+
+pub async fn subscribe(State(state): State<AppState>, headers: HeaderMap, Json(sub): Json<Subscription>) -> Result<Json<Done>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    if !allowed_endpoint(&sub.endpoint) {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad_endpoint"));
+    }
+    let mut tx = state.db.begin().await.map_err(db_error)?;
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM push_subscriptions WHERE user_id = $1 AND endpoint <> $2")
+        .bind(user.id)
+        .bind(&sub.endpoint)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    if count >= MAX_DEVICES {
+        // The oldest device makes room: a browser that was cleared never says goodbye.
+        sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = (SELECT endpoint FROM push_subscriptions WHERE user_id = $1 ORDER BY created_at LIMIT 1)")
+            .bind(user.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_error)?;
+    }
+    // An endpoint belongs to one browser: if another account had it, it moves to this one.
+    sqlx::query("INSERT INTO push_subscriptions (endpoint, user_id) VALUES ($1, $2) ON CONFLICT (endpoint) DO UPDATE SET user_id = $2, created_at = now()")
+        .bind(&sub.endpoint)
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    Ok(Json(Done { ok: true }))
+}
+
+#[derive(Deserialize)]
+pub struct EndpointQuery {
+    endpoint: String,
+}
+
+pub async fn unsubscribe(State(state): State<AppState>, headers: HeaderMap, Query(q): Query<EndpointQuery>) -> Result<Json<Done>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    sqlx::query("DELETE FROM push_subscriptions WHERE user_id = $1 AND endpoint = $2")
+        .bind(user.id)
+        .bind(&q.endpoint)
+        .execute(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(Done { ok: true }))
+}
+
+#[derive(Serialize)]
+pub struct Reminder {
+    record_id: Uuid,
+    /// Milliseconds since the epoch.
+    fire_at: i64,
+}
+
+/// The reminders not sent yet, so the app can tell what the server already has.
+pub async fn list(State(state): State<AppState>, headers: HeaderMap) -> Result<Json<Vec<Reminder>>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    let rows: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as("SELECT record_id, fire_at FROM reminders WHERE user_id = $1 AND sent_at IS NULL")
+        .bind(user.id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(db_error)?;
+    Ok(Json(rows.into_iter().map(|(record_id, at)| Reminder { record_id, fire_at: at.timestamp_millis() }).collect()))
+}
+
+#[derive(Deserialize)]
+pub struct SetReminder {
+    /// Milliseconds since the epoch, or null for no reminder.
+    fire_at: Option<i64>,
+}
+
+pub async fn set(State(state): State<AppState>, headers: HeaderMap, Path(record): Path<Uuid>, Json(body): Json<SetReminder>) -> Result<Json<Done>, ApiError> {
+    let user = session_user(&state, &headers).await?;
+    if !state.limits.writes.allow(&user.id.to_string()) {
+        return Err(ApiError::RATE_LIMITED);
+    }
+    let Some(ms) = body.fire_at else {
+        sqlx::query("DELETE FROM reminders WHERE user_id = $1 AND record_id = $2")
+            .bind(user.id)
+            .bind(record)
+            .execute(&state.db)
+            .await
+            .map_err(db_error)?;
+        return Ok(Json(Done { ok: true }));
+    };
+    let at = DateTime::<Utc>::from_timestamp_millis(ms).ok_or(ApiError(StatusCode::BAD_REQUEST, "bad_time"))?;
+    // Only for a record this person has: nobody can park reminders on ids that aren't theirs.
+    let owned: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM records WHERE user_id = $1 AND id = $2 AND NOT deleted)")
+        .bind(user.id)
+        .bind(record)
+        .fetch_one(&state.db)
+        .await
+        .map_err(db_error)?;
+    if !owned {
+        return Err(ApiError(StatusCode::NOT_FOUND, "not_found"));
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM reminders WHERE user_id = $1 AND record_id <> $2")
+        .bind(user.id)
+        .bind(record)
+        .fetch_one(&state.db)
+        .await
+        .map_err(db_error)?;
+    if count >= MAX_REMINDERS {
+        return Err(ApiError(StatusCode::UNPROCESSABLE_ENTITY, "too_many_reminders"));
+    }
+    // A new time means it hasn't been sent yet; the same time again leaves a sent one sent.
+    sqlx::query(
+        "INSERT INTO reminders (user_id, record_id, fire_at) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, record_id) DO UPDATE SET fire_at = $3,
+             sent_at = CASE WHEN reminders.fire_at = $3 THEN reminders.sent_at ELSE NULL END",
+    )
+    .bind(user.id)
+    .bind(record)
+    .bind(at)
+    .execute(&state.db)
+    .await
+    .map_err(db_error)?;
+    Ok(Json(Done { ok: true }))
+}
+
+/// Take the reminders that are due, mark them sent, and push to each person's devices.
+/// Returns how many people were reminded.
+pub async fn send_due(state: &AppState) -> anyhow::Result<usize> {
+    let due: Vec<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "UPDATE reminders SET sent_at = now()
+         WHERE (user_id, record_id) IN (
+             SELECT user_id, record_id FROM reminders
+             WHERE sent_at IS NULL AND fire_at <= now()
+             ORDER BY fire_at LIMIT 1000 FOR UPDATE SKIP LOCKED)
+         RETURNING user_id, fire_at",
+    )
+    .fetch_all(&state.db)
+    .await?;
+    let Some(push) = &state.push else { return Ok(0) };
+    let now = Utc::now();
+    let mut people: HashMap<Uuid, usize> = HashMap::new();
+    for (user, at) in due {
+        if now - at <= TOO_LATE {
+            *people.entry(user).or_default() += 1;
+        }
+    }
+    for user in people.keys() {
+        let endpoints: Vec<String> = sqlx::query_scalar("SELECT endpoint FROM push_subscriptions WHERE user_id = $1")
+            .bind(user)
+            .fetch_all(&state.db)
+            .await?;
+        for endpoint in endpoints {
+            match push.send(&endpoint).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1").bind(&endpoint).execute(&state.db).await?;
+                }
+                Err(e) => tracing::warn!(error = %e, "push failed"),
+            }
+        }
+    }
+    Ok(people.len())
+}
+
+pub fn spawn_sender(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            match send_due(&state).await {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(people = n, "sent reminders"),
+                Err(e) => tracing::error!(error = %e, "sending reminders failed"),
+            }
+        }
+    });
+}
+
+/// `tasks-api vapid-keys`: make a new VAPID key pair for `VAPID_PRIVATE_KEY`.
+pub fn print_new_keys() {
+    let key = SigningKey::random(&mut rand_core::OsRng);
+    println!("VAPID_PRIVATE_KEY={}", URL_SAFE_NO_PAD.encode(key.to_bytes()));
+    println!("# public key: {}", URL_SAFE_NO_PAD.encode(key.verifying_key().to_encoded_point(false).as_bytes()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use p256::ecdsa::{signature::Verifier, VerifyingKey};
+
+    #[test]
+    fn only_browser_push_services() {
+        assert!(allowed_endpoint("https://fcm.googleapis.com/fcm/send/abc:def"));
+        assert!(allowed_endpoint("https://updates.push.services.mozilla.com/wpush/v2/xyz"));
+        assert!(allowed_endpoint("https://web.push.apple.com/QGx"));
+        assert!(allowed_endpoint("https://wns2-par02p.notify.windows.com/w/?token=abc"));
+        assert!(!allowed_endpoint("http://fcm.googleapis.com/x"));
+        assert!(!allowed_endpoint("https://fcm.googleapis.com.evil.example/x"));
+        assert!(!allowed_endpoint("https://evil.example/fcm.googleapis.com"));
+        assert!(!allowed_endpoint("https://user@fcm.googleapis.com/x"));
+        assert!(!allowed_endpoint("https://fcm.googleapis.com:8443/x"));
+        assert!(!allowed_endpoint("https://169.254.169.254/latest"));
+    }
+
+    #[test]
+    fn vapid_header_is_a_signed_jwt_for_the_push_origin() {
+        let key = SigningKey::from_slice(&[7u8; 32]).unwrap();
+        let push = Push::new(key.clone(), "mailto:a@b.c".into(), reqwest::Client::new());
+        let h = push.authorization("https://fcm.googleapis.com/fcm/send/x", 1_000);
+        let (t, k) = h.strip_prefix("vapid t=").unwrap().split_once(", k=").unwrap();
+        assert_eq!(k, push.public);
+        let parts: Vec<&str> = t.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let claims: serde_json::Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(claims["aud"], "https://fcm.googleapis.com");
+        assert_eq!(claims["exp"], 1_000 + 12 * 3600);
+        let sig = Signature::from_slice(&URL_SAFE_NO_PAD.decode(parts[2]).unwrap()).unwrap();
+        let vk = VerifyingKey::from(&key);
+        vk.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).unwrap();
+    }
+}

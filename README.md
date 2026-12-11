@@ -113,6 +113,22 @@ What Tasks answers for the account service (same bearer secret; never routed pub
 | `GET /internal/usage/{user_id}` | `{"bytes"}`: the exact total Tasks stores for that person |
 | `POST /internal/users/{user_id}/purge` | Deletes everything Tasks holds for that person (account deletion) |
 
+## Reminders
+
+Everything about a task is encrypted on the device, except one thing a reminder can't do without:
+when to send it. The app tells the server a time for a record id (`PUT /api/reminders/{id}`), and
+each device that turns on notifications registers its Web Push endpoint
+(`POST /api/push/subscriptions`). Every 30 seconds the server sends an *empty* push, signed with
+its VAPID key, to the devices of anyone with a reminder due. Empty means there is nothing to
+encrypt and nothing to leak: the service worker shows "A task is due" and opens Today.
+
+- Only the browsers' own push services are accepted as endpoints, so a subscription can't make
+  the server call anywhere else.
+- A reminder can only be set on a record its owner has; deleting the record deletes it.
+- Reminders are not storage and don't count toward the plan.
+- `VAPID_PRIVATE_KEY` turns sending on; `cargo run -p tasks-api -- vapid-keys` makes one.
+- On iPhone and iPad, web notifications work once the app is added to the Home Screen.
+
 ## Production
 
 Production runs on the prefill VPS at <https://tasks.prefill.here>, next to the other stacks.

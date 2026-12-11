@@ -38,7 +38,7 @@ export function App() {
 
 function Preview() {
   const [backend] = useState(previewBackend);
-  return <TasksApp backend={backend} onSettings={() => alert("Settings need a signed-in account.")} />;
+  return <TasksApp backend={backend} remote={false} onSettings={() => alert("Settings need a signed-in account.")} />;
 }
 
 function Main() {

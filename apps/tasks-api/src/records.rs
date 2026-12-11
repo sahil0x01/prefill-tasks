@@ -206,6 +206,13 @@ pub async fn delete(
     .fetch_one(&mut *tx)
     .await
     .map_err(db_error)?;
+    // A deleted task never reminds anyone.
+    sqlx::query("DELETE FROM reminders WHERE user_id = $1 AND record_id = $2")
+        .bind(user.id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     let now = usage::release(&state, user.id, old.size).await;
     Ok(Json(PutResponse { version: old.version + 1, seq, storage_used_bytes: now.map(|u| u.used_bytes) }))

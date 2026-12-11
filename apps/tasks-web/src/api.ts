@@ -61,7 +61,14 @@ export type Billing = {
 
 export type DeviceSession = { id: string; device: string; created_at: string; last_seen_at: string; current: boolean };
 
+export type ServerReminder = { record_id: string; fire_at: number };
+
 export const api = {
+  reminders: () => call<ServerReminder[]>("/api/reminders"),
+  setReminder: (recordId: string, fireAt: number | null) => call<{ ok: true }>(`/api/reminders/${recordId}`, { fire_at: fireAt }, "PUT"),
+  pushKey: () => call<{ public_key: string }>("/api/push/key"),
+  subscribePush: (endpoint: string) => call<{ ok: true }>("/api/push/subscriptions", { endpoint }),
+  unsubscribePush: (endpoint: string) => call<{ ok: true }>(`/api/push/subscriptions?endpoint=${encodeURIComponent(endpoint)}`, undefined, "DELETE"),
   /** The signed-in account, or null when there is no session. */
   async me(): Promise<Me | null> {
     try {
