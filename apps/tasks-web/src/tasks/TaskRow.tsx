@@ -94,6 +94,9 @@ function Meta({ task, ctx, list, late, subDone, justDone, className }: { task: E
     <span className={`items-center gap-3 whitespace-nowrap font-mono text-[12px] text-muted md:ml-auto max-md:flex-wrap max-md:gap-2 ${className}`}>
       {t.subtasks.length > 0 && <span>{`${subDone}/${t.subtasks.length}`}</span>}
       {t.estimate !== null && t.estimate > 0 && <span aria-label={`Estimate ${durationLabel(t.estimate)}`}>{durationLabel(t.estimate).replace(" min", "m")}</span>}
+      {t.links.length > 0 && <span aria-label={t.links.length === 1 ? "1 linked page" : `${t.links.length} linked pages`}>{t.links.length === 1 ? "page" : `${t.links.length} pages`}</span>}
+      {t.files.length > 0 && <span aria-label={t.files.length === 1 ? "1 file" : `${t.files.length} files`}>{t.files.length === 1 ? "file" : `${t.files.length} files`}</span>}
+      {t.place && <span aria-label={`Reminder at ${t.place.place.name}`}>{`@ ${t.place.place.name}`}</span>}
       {!ctx.hideTags && t.tags.map((tag) => (
         <button
           key={tag}

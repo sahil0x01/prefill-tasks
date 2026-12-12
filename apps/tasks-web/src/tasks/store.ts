@@ -6,6 +6,8 @@ import { DEFAULT_PREFS, normalize, type Content, type Entry, type List, type Pre
 import { PATTERNS, newTask, type Repeat } from "./types";
 import { dayKey } from "./dates";
 import { nextDue } from "./when";
+import { notesSource, type NotesSource } from "./notes";
+import { fileStore, type FileStore } from "./files";
 
 export type Status = "loading" | "ready" | "error";
 /** `offline` means a write is waiting to retry; `error` carries why the server refused it. */
@@ -20,6 +22,10 @@ export type Backend = {
   pull(since: number): Promise<{ records: { id: string; version: number; deleted: boolean; data: unknown }[]; next: number; more: boolean }>;
   put(id: string, baseVersion: number, data: Content): Promise<{ version: number; storage_used_bytes: number | null }>;
   remove(id: string, baseVersion: number): Promise<{ storage_used_bytes: number | null }>;
+  /** Notes pages to link tasks to. */
+  notes: NotesSource;
+  /** Where attached files are kept, or null where files can't be kept. */
+  files: FileStore | null;
 };
 
 /** The account's records, sealed with its key in the crypto worker before they leave the tab. */
@@ -35,6 +41,8 @@ export const encrypted: Backend = {
     return api.putRecord(id, base, await vault.sealRecord(id, data));
   },
   remove: (id, base) => api.deleteRecord(id, base),
+  notes: notesSource,
+  files: fileStore,
 };
 
 /**
@@ -257,15 +265,17 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
           subtasks: t.subtasks.map((s) => ({ ...s, done: false })),
         });
         spawned.current.set(id, { next: create(copy), repeat: t.repeat });
-        change<Task>(id, { done: Date.now(), repeat: null });
+        // The files go on with the next one, so no two tasks share a stored file.
+        change<Task>(id, { done: Date.now(), repeat: null, files: [] });
         return;
       }
       const made = spawned.current.get(id);
       if (!done && made) {
         spawned.current.delete(id);
         const next = entries.current.get(made.next)?.data;
+        const files = next && next.type === "task" ? next.files : [];
         if (next && next.type === "task" && next.done === null) void remove(made.next);
-        change<Task>(id, { done: null, repeat: made.repeat });
+        change<Task>(id, { done: null, repeat: made.repeat, files });
         return;
       }
       change<Task>(id, { done: done ? Date.now() : null });
@@ -285,7 +295,8 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
         byName.set(name, id);
         map.set(data.listIds[i], id);
       });
-      for (const t of data.tasks) create(newTask({ ...t, list: map.get(t.list) ?? "" }));
+      // Files are kept per account, so an import keeps their names out rather than point at nothing.
+      for (const t of data.tasks) create(newTask({ ...t, list: map.get(t.list) ?? "", files: [] }));
       return data.tasks.length;
     },
     addList: (name: string) => {

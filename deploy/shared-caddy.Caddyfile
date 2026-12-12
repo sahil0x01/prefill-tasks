@@ -6,6 +6,8 @@
 #   /api/reminders*, /api/push/*                   Tasks' reminder times and push devices
 #   /api/auth/*, /api/account*, /api/billing/*, /api/me
 #                                                  the shared prefill account service
+#   /notes/api/records*                            Notes' encrypted records, for linking a task to a page
+#                                                  (prefix removed; Notes checks the same session and limits)
 #   /bugs/*       error reports sent from the browser and the API (Bugsink), prefix removed
 #   anything else the app
 # /internal/* is never routed: the account service reaches Tasks on the private network only.
@@ -15,6 +17,14 @@ tasks.prefill.here {
 	@tasks path /api/records /api/records/* /api/blobs /api/blobs/* /api/reminders /api/reminders/* /api/push/* /api/health
 	handle @tasks {
 		reverse_proxy tasks-api:8080
+	}
+
+	# Notes pages, read and created from Tasks. Same account key, so they open here; Notes
+	# counts the storage of a page made here as it would its own.
+	@notes path /notes/api/records /notes/api/records/*
+	handle @notes {
+		uri strip_prefix /notes
+		reverse_proxy notes-api:8080
 	}
 
 	@accounts path /api/auth/* /api/account /api/account/* /api/billing/* /api/me

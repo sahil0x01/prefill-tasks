@@ -6,8 +6,12 @@ import { Back, Close, Menu, Plus, Swatch, Tick } from "./pixels";
 import { PATTERNS, type Entry, type List, type Priority, type Subtask, type Task } from "./types";
 import { remindLabel, repeatLabel } from "./when";
 import type { PickerFocus } from "./DatePicker";
+import { errorMessage } from "../api";
+import { sizeLabel, viewable, type FileStore } from "./files";
+import { placeLabel } from "./Extras";
+import type { Attachment } from "./types";
 
-export type DetailFocus = "title" | "list" | "tag" | "estimate" | null;
+export type DetailFocus = "title" | "list" | "tag" | "estimate" | "file" | null;
 
 function ago(ms: number): string {
   const s = Math.max(0, (Date.now() - ms) / 1000);
@@ -68,6 +72,11 @@ export function Detail({
   onTag,
   onPick,
   onClose,
+  files,
+  noteHref,
+  onLinkNote,
+  onPlace,
+  onFocusDone,
 }: {
   task: Entry<Task>;
   lists: Entry<List>[];
@@ -81,6 +90,13 @@ export function Detail({
   onTag: (name: string) => void;
   onPick: (focus: PickerFocus) => void;
   onClose: () => void;
+  /** Where attached files are kept, or null where they can't be. */
+  files: FileStore | null;
+  noteHref: (id: string) => string;
+  onLinkNote: () => void;
+  onPlace: () => void;
+  /** The focus asked for has been acted on, so the same key can ask again. */
+  onFocusDone: () => void;
 }) {
   const t = task.data;
   const done = t.done !== null;
@@ -94,7 +110,69 @@ export function Detail({
   const [est, setEst] = useState<string | null>(null);
   const subRefs = useRef(new Map<string, HTMLInputElement>());
 
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState<string[]>([]);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  // The record is edited after each upload finishes, so later ones must build on the newest list.
+  const filesNow = useRef(t.files);
+  filesNow.current = t.files;
+
+  const addFiles = async (list: FileList | File[]) => {
+    if (!files) return;
+    setFileError(null);
+    const max = await files.limit();
+    if (!max) return setFileError("File storage isn't set up on this server.");
+    for (const f of Array.from(list)) {
+      if (f.size === 0) continue;
+      if (f.size > max) {
+        setFileError(`${f.name} is larger than ${sizeLabel(max)}.`);
+        continue;
+      }
+      const att: Attachment = { id: crypto.randomUUID(), name: f.name || "file", mime: f.type || "application/octet-stream", size: f.size, added: Date.now() };
+      setUploading((u) => [...u, att.name]);
+      try {
+        await files.upload(att.id, f);
+        onEdit({ files: [...filesNow.current, att] });
+        filesNow.current = [...filesNow.current, att];
+      } catch (e) {
+        setFileError(`${att.name}: ${errorMessage(e)}`);
+      } finally {
+        setUploading((u) => {
+          const i = u.indexOf(att.name);
+          return i < 0 ? u : [...u.slice(0, i), ...u.slice(i + 1)];
+        });
+      }
+    }
+  };
+  const openFile = async (a: Attachment) => {
+    if (!files) return;
+    // Opened before the download so the browser keeps it tied to the click.
+    const win = viewable(a.mime) ? window.open("", "_blank") : null;
+    try {
+      const url = await files.url(a.id, a.mime);
+      if (win) win.location.href = url;
+      else {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = a.name;
+        link.click();
+      }
+    } catch (e) {
+      win?.close();
+      setFileError(`${a.name}: ${e instanceof Error ? e.message : errorMessage(e)}`);
+    }
+  };
+  const removeFile = (a: Attachment) => {
+    onEdit({ files: t.files.filter((x) => x.id !== a.id) });
+    void files?.remove(a.id).catch(() => setFileError(`${a.name} is off the task but couldn't be deleted from storage yet.`));
+  };
+
   useEffect(() => {
+    if (focus === "file") {
+      if (files) fileRef.current?.click();
+      onFocusDone();
+    }
     if (focus === "title") titleRef.current?.focus();
     if (focus === "list") listRef.current?.focus();
     if (focus === "tag") tagRef.current?.focus();
@@ -230,6 +308,12 @@ export function Detail({
           </button>
           <span className="kbd ml-auto">B</span>
         </Field>
+        <Field label="Place">
+          <button type="button" className={pick} onClick={onPlace}>
+            {t.place ? placeLabel(t.place) : "None"}
+          </button>
+          <span className="kbd ml-auto">O</span>
+        </Field>
         <Field label="Estimate">
           <input
             ref={estRef}
@@ -295,6 +379,99 @@ export function Detail({
           <span className="kbd ml-auto">0–3</span>
         </Field>
       </div>
+
+      <section aria-labelledby="links-h" className="px-4 pt-5 max-md:px-0">
+        <h2 id="links-h" className="mb-1.5 text-[13px] font-semibold max-md:px-4 max-md:font-mono max-md:font-normal max-md:text-muted">
+          {t.links.length > 1 ? "Linked pages" : "Linked page"}
+        </h2>
+        <ul>
+          {t.links.map((l) => (
+            <li key={l.id} className="flex items-center gap-2.5 border-b border-row py-1.5 max-md:px-4">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[14px]">{l.title || "Untitled"}</span>
+                <span className="block truncate font-mono text-[11.5px] text-muted">{`Notes${l.where ? ` · ${l.where}` : ""}`}</span>
+              </span>
+              <a href={noteHref(l.id)} target="_blank" rel="noopener" className="flex h-8 items-center border border-ink px-2.5 text-[13px] max-md:h-10">
+                Open
+              </a>
+              <button type="button" aria-label={`Unlink ${l.title}`} onClick={() => onEdit({ links: t.links.filter((x) => x.id !== l.id) })} className="grid size-7 place-items-center text-muted hover:text-ink">
+                <Close size={8} />
+              </button>
+            </li>
+          ))}
+          <li className="max-md:px-4">
+            <button type="button" onClick={onLinkNote} className="flex h-9 w-full items-center gap-2.5 text-left text-[14px] text-muted hover:text-ink max-md:h-11">
+              <span className="grid w-[18px] place-items-center">
+                <Plus />
+              </span>
+              <span className="flex-1">{t.links.length ? "Link another page" : "Link a Notes page"}</span>
+              <span className="kbd">N</span>
+            </button>
+          </li>
+        </ul>
+      </section>
+
+      <section
+        aria-labelledby="files-h"
+        className="px-4 pt-5 max-md:px-0"
+        onDragOver={(e) => {
+          if (!files || !e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e) => {
+          if (!files) return;
+          e.preventDefault();
+          setDragOver(false);
+          void addFiles(e.dataTransfer.files);
+        }}
+      >
+        <h2 id="files-h" className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold max-md:px-4 max-md:font-mono max-md:font-normal max-md:text-muted">
+          Files {t.files.length > 0 && <span className="font-mono font-normal text-muted">{t.files.length}</span>}
+        </h2>
+        <ul>
+          {t.files.map((a) => (
+            <li key={a.id} className="flex items-center gap-2.5 border-b border-row py-1 max-md:px-4">
+              <button type="button" onClick={() => void openFile(a)} disabled={!files} className="flex h-8 min-w-0 flex-1 items-center gap-3 text-left text-[14px] max-md:h-11">
+                <span className="min-w-0 flex-1 truncate underline decoration-hair decoration-2 underline-offset-4 hover:decoration-ink">{a.name}</span>
+                <span className="flex-none font-mono text-[12px] text-muted">{sizeLabel(a.size)}</span>
+              </button>
+              <button type="button" aria-label={`Remove ${a.name}`} onClick={() => removeFile(a)} disabled={!files} className="grid size-7 place-items-center text-muted hover:text-ink">
+                <Close size={8} />
+              </button>
+            </li>
+          ))}
+          {uploading.map((name, i) => (
+            <li key={`${name}-${i}`} className="flex h-9 items-center gap-3 border-b border-row font-mono text-[12px] text-muted max-md:px-4">
+              <span className="min-w-0 flex-1 truncate">{name}</span>
+              <span>Encrypting and uploading…</span>
+            </li>
+          ))}
+        </ul>
+        {files ? (
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className={`mt-1.5 flex h-14 w-full items-center justify-center gap-2 border border-dashed text-[13px] max-md:mx-4 max-md:w-[calc(100%-2rem)] ${dragOver ? "border-ink text-ink" : "border-hair text-muted hover:border-ink hover:text-ink"}`}
+          >
+            Drop files here, or press <span className="kbd">F</span>
+          </button>
+        ) : (
+          <p className="mt-1.5 text-[13px] text-muted max-md:px-4">Files can be attached once you're signed in to a prefill account.</p>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files) void addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        {fileError && <p role="alert" className="mt-1.5 text-[13px] text-muted max-md:px-4">{fileError}</p>}
+      </section>
 
       <section aria-labelledby="sub-h" className="px-4 pt-5 max-md:px-0">
         <h2 id="sub-h" className="mb-1.5 flex items-center gap-2 text-[13px] font-semibold max-md:px-4 max-md:font-mono max-md:font-normal max-md:text-muted">

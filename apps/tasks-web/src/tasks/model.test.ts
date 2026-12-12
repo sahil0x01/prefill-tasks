@@ -240,3 +240,31 @@ test("sections, estimates and board order", () => {
   assert.ok(orderBetween(5, undefined) > 5);
   assert.equal(normalize({ type: "task", title: "old" })!.type === "task" && (normalize({ type: "task", title: "old" }) as Task).estimate, null);
 });
+
+test("notes pages: snippets, where they sit, and search", async () => {
+  const { snippet, wherePath, searchPages } = await import("./notePages.ts");
+  assert.equal(snippet("# Policy\n\nNumber **HX-22**, see [agent](https://x.test) and [[Renewal]]"), "Policy Number HX-22, see agent and Renewal");
+  assert.equal(snippet("{}", "canvas"), "Drawing");
+  const books = new Map([
+    ["home", { type: "notebook" as const, name: "Home", parent: null }],
+    ["paper", { type: "notebook" as const, name: "Paperwork", parent: "home" }],
+  ]);
+  assert.equal(wherePath("paper", books), "Home · Paperwork");
+  assert.equal(wherePath("gone", books), "");
+  const pages = [
+    { id: "a", title: "Home paperwork", where: "Home · Paperwork", snippet: "Insurance policy number", updated: 1 },
+    { id: "b", title: "House insurance claim", where: "Home · Paperwork", snippet: "Claim closed", updated: 3 },
+    { id: "c", title: "Groceries", where: "Personal", snippet: "milk", updated: 2 },
+  ];
+  assert.deepEqual(searchPages(pages, "").map((p) => p.id), ["b", "c", "a"]);
+  assert.deepEqual(searchPages(pages, "insurance").map((p) => p.id), ["b", "a"]);
+  assert.deepEqual(searchPages(pages, "insurance claim").map((p) => p.id), ["b"]);
+  assert.deepEqual(searchPages(pages, "nothing"), []);
+});
+
+test("tasks from before links, files and places read with empty ones", () => {
+  const t = normalize({ type: "task", title: "Old" }) as Task;
+  assert.deepEqual([t.links, t.files, t.place], [[], [], null]);
+  const n = newTask({ title: "New" });
+  assert.deepEqual([n.links, n.files, n.place], [[], [], null]);
+});

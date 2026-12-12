@@ -20,6 +20,8 @@ import { Board } from "./Board";
 import { Calendar } from "./Calendar";
 import { Heading } from "./Views";
 import type { Priority, Task } from "./types";
+import { NoteLinkDialog, PlaceDialog } from "./Extras";
+import { sweepTrash, trashFiles, untrashFiles } from "./files";
 import { bySection, counts as countAll, inList, orderBetween, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
 /** How long a completed task stays in place with Undo before it moves away. */
@@ -36,6 +38,9 @@ function useDay(): string {
 }
 
 const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+
+/** How long a deleted task can be brought back. */
+const DELETE_UNDO_MS = 6000;
 
 export function TasksApp({
   backend,
@@ -81,6 +86,8 @@ export function TasksApp({
   const [open, setOpen] = useState<string | null>(null);
   const [detailFocus, setDetailFocus] = useState<DetailFocus>(null);
   const [picker, setPicker] = useState<{ id: string; focus: PickerFocus } | null>(null);
+  /** The Notes link (N) or place reminder (O) dialog, for one task. */
+  const [extra, setExtra] = useState<{ id: string; kind: "link" | "place" } | null>(null);
   const [deleted, setDeleted] = useState<Task | null>(null);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
@@ -162,16 +169,26 @@ export function TasksApp({
       const t = store.tasks.find((x) => x.id === id);
       if (!t) return;
       void store.removeTask(id);
+      // Its files are deleted once Undo is gone; a closed tab finishes the job next time.
+      if (backend.files && t.data.files.length) {
+        trashFiles(t.data.files.map((f) => f.id), Date.now() + DELETE_UNDO_MS);
+        const files = backend.files;
+        setTimeout(() => void sweepTrash(files), DELETE_UNDO_MS + 500);
+      }
       setOpen((o) => (o === id ? null : o));
       setSelected((s) => (s === id ? null : s));
       setDeleted(t.data);
       clearTimeout(deletedTimer.current);
-      deletedTimer.current = setTimeout(() => setDeleted(null), 6000);
+      deletedTimer.current = setTimeout(() => setDeleted(null), DELETE_UNDO_MS);
     },
-    [store],
+    [store, backend],
   );
+  useEffect(() => {
+    if (backend.files) void sweepTrash(backend.files);
+  }, [backend]);
   const restore = () => {
     if (!deleted) return;
+    untrashFiles(deleted.files.map((f) => f.id));
     const id = store.addTask(deleted);
     setDeleted(null);
     setSelected(id);
@@ -179,7 +196,8 @@ export function TasksApp({
   const duplicate = (id: string) => {
     const t = store.tasks.find((x) => x.id === id);
     if (!t) return;
-    const copy = store.addTask({ ...t.data, title: t.data.title, done: null, created: Date.now(), order: t.data.order + 0.5 });
+    // Files belong to one task: a copy keeps the links but not the files.
+    const copy = store.addTask({ ...t.data, title: t.data.title, done: null, files: [], created: Date.now(), order: t.data.order + 0.5 });
     setSelected(copy);
     setOpen(copy);
   };
@@ -242,7 +260,7 @@ export function TasksApp({
         if (e.key === ",") return (e.preventDefault(), onSettings());
       }
       if (palette || help) return;
-      if (quick || picker || e.defaultPrevented || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (quick || picker || extra || e.defaultPrevented || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (document.querySelector('[aria-modal="true"]')) return;
       const k = e.key.toLowerCase();
       if (Date.now() - pendingG.current < 1200) {
@@ -293,6 +311,13 @@ export function TasksApp({
           break;
         case "e":
           if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus("estimate"));
+          break;
+        case "n":
+        case "o":
+          if (selected) (e.preventDefault(), setOpen(selected), setExtra({ id: selected, kind: k === "n" ? "link" : "place" }));
+          break;
+        case "f":
+          if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus("file"));
           break;
         case "m":
         case "t":
@@ -503,8 +528,34 @@ export function TasksApp({
       onTag={(name) => go({ kind: "tag", name })}
       onPick={(focus) => setPicker({ id: openTask.id, focus })}
       onClose={() => setOpen(null)}
+      files={backend.files}
+      noteHref={backend.notes.href}
+      onLinkNote={() => setExtra({ id: openTask.id, kind: "link" })}
+      onPlace={() => setExtra({ id: openTask.id, kind: "place" })}
+      onFocusDone={() => setDetailFocus(null)}
     />
   );
+  const extraTask = extra ? store.tasks.find((t) => t.id === extra.id) : undefined;
+  const extraEl =
+    extraTask &&
+    (extra!.kind === "link" ? (
+      <NoteLinkDialog
+        title={extraTask.data.title}
+        notes={backend.notes}
+        linked={extraTask.data.links}
+        onLink={(l) => store.editTask(extraTask.id, { links: [...extraTask.data.links.filter((x) => x.id !== l.id), l] })}
+        onClose={() => setExtra(null)}
+      />
+    ) : (
+      <PlaceDialog
+        title={extraTask.data.title}
+        current={extraTask.data.place}
+        places={prefs.places}
+        onSave={(place) => store.editTask(extraTask.id, { place })}
+        onPlaces={(places) => store.setPrefs({ places })}
+        onClose={() => setExtra(null)}
+      />
+    ));
   const pickerTask = picker ? store.tasks.find((t) => t.id === picker.id) : undefined;
   const datePicker = pickerTask && (
     <DatePicker
@@ -536,6 +587,9 @@ export function TasksApp({
           { id: "tag", label: "Add tag to selected task", keys: ["T"], run: () => (setOpen(sel.id), setDetailFocus("tag")) },
           { id: "move", label: "Move selected task to a list", keys: ["M"], run: () => (setOpen(sel.id), setDetailFocus("list")) },
           { id: "estimate", label: "Estimate the selected task", keys: ["E"], run: () => (setOpen(sel.id), setDetailFocus("estimate")) },
+          { id: "link", label: "Link a Notes page to selected task", keys: ["N"], run: () => (setOpen(sel.id), setExtra({ id: sel.id, kind: "link" })) },
+          { id: "place", label: "Remind at a place", keys: ["O"], run: () => (setOpen(sel.id), setExtra({ id: sel.id, kind: "place" })) },
+          { id: "file", label: "Attach a file to selected task", keys: ["F"], run: () => (setOpen(sel.id), setDetailFocus("file")) },
           { id: "del", label: "Delete selected task", keys: ["Del"], run: () => removeTask(sel.id) },
         ]
       : []),
@@ -576,6 +630,7 @@ export function TasksApp({
       <div className="flex h-dvh flex-col bg-paper">
         {detail}
         {datePicker}
+        {extraEl}
         {toast}
       </div>
     );
@@ -618,6 +673,7 @@ export function TasksApp({
         <PhoneTabs tab={tab} go={go} />
         {quickAdd}
         {datePicker}
+        {extraEl}
         {paletteEl}
         {toast}
       </div>
@@ -652,6 +708,7 @@ export function TasksApp({
       {detail}
       {quickAdd}
       {datePicker}
+        {extraEl}
       {paletteEl}
       {helpEl}
       {toast}
