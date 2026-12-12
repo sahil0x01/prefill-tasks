@@ -432,7 +432,8 @@ export function Detail({
           multiple
           hidden
           onChange={(e) => {
-            if (e.target.files) void addFiles(e.target.files);
+            // Copied first: clearing the input below empties the live FileList before addFiles reads it.
+            if (e.target.files) void addFiles([...e.target.files]);
             e.target.value = "";
           }}
         />
