@@ -4,7 +4,7 @@ import { Tick } from "./pixels";
 import { TaskRow, type RowContext } from "./TaskRow";
 import type { Entry, List, Task } from "./types";
 import type { LogbookView, UpcomingView } from "./views";
-import { Heading } from "./Views";
+import { Heading } from "./ListScreens";
 
 const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

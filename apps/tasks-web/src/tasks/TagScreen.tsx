@@ -4,7 +4,7 @@ import { Swatch } from "./pixels";
 import { TaskRow, type RowContext } from "./TaskRow";
 import { PATTERNS, type Entry, type List, type Task } from "./types";
 import { byList, withTag } from "./views";
-import { Heading } from "./Views";
+import { Heading } from "./ListScreens";
 
 /**
  * Everything tagged #name, across lists. Pick more tags to narrow it down: a task must have
