@@ -2,6 +2,8 @@ FROM rust:1-slim AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY apps/tasks-api apps/tasks-api
+# The workspace also lists the command-line app; cargo needs its files to read the workspace.
+COPY apps/prefill-cli apps/prefill-cli
 RUN cargo build --release -p tasks-api
 
 FROM debian:stable-slim

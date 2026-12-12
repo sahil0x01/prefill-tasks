@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, ApiError, errorMessage } from "../api";
 import { vault } from "../crypto/client";
 import { report } from "../report";
-import { DEFAULT_PREFS, normalize, type Content, type Entry, type List, type Prefs, type Task } from "./types";
+import { DEFAULT_PREFS, normalize, type Agent, type Content, type Entry, type List, type Prefs, type Task } from "./types";
 import { PATTERNS, newTask, type Repeat } from "./types";
 import { dayKey } from "./dates";
 import { nextDue } from "./when";
@@ -227,6 +227,7 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
   const all = [...entries.current.values()];
   const tasks = all.filter((e): e is Entry<Task> => e.data.type === "task");
   const lists = all.filter((e): e is Entry<List> => e.data.type === "list");
+  const agents = all.filter((e): e is Entry<Agent> => e.data.type === "agent").sort((a, b) => a.data.created - b.data.created);
   // One prefs record; if two devices each made one before syncing, the oldest id wins.
   const prefsEntry = all.filter((e): e is Entry<Prefs> => e.data.type === "prefs").sort((a, b) => (a.id < b.id ? -1 : 1))[0];
   const prefs = prefsEntry?.data ?? DEFAULT_PREFS;
@@ -235,7 +236,40 @@ export function useTasks(backend: Backend, onUsage?: (bytes: number) => void) {
     ...state,
     tasks,
     lists,
+    agents,
     prefs,
+    editAgent: (id: string, patch: Partial<Agent>) => change<Agent>(id, patch),
+    /** Revoking deletes the record; the app on that computer stops at the next call. */
+    revokeAgent: (id: string) => remove(id),
+    /**
+     * Takes back what an agent did: an added task is deleted, a completed one reopened (with
+     * the next repeat taken back and its files returned). Returns why not, when it can't.
+     */
+    undoAgent: (agentId: string, at: number): string | null => {
+      const a = entries.current.get(agentId)?.data;
+      if (!a || a.type !== "agent") return "That agent is gone.";
+      const entry = a.activity.find((x) => x.at === at);
+      if (!entry?.undo || entry.undone) return null;
+      const mark = () => change<Agent>(agentId, { activity: a.activity.map((x) => (x.at === at ? { ...x, undone: true } : x)) });
+      const t = entries.current.get(entry.undo.task)?.data;
+      if (entry.undo.kind === "added") {
+        if (!t || t.type !== "task") return (mark(), null);
+        if (t.files.length) return "That task has files now. Delete it from the task itself.";
+        void remove(entry.undo.task);
+        mark();
+        return null;
+      }
+      if (!t || t.type !== "task") return "That task was deleted since.";
+      const nextId = entry.undo.next;
+      const next = nextId ? entries.current.get(nextId)?.data : undefined;
+      if (nextId && next && next.type === "task") {
+        if (next.done !== null) return "The next repeat is already done, so this can't be undone here.";
+        void remove(nextId);
+        change<Task>(entry.undo.task, { done: null, repeat: next.repeat, files: next.files });
+      } else if (t.done !== null) change<Task>(entry.undo.task, { done: null });
+      mark();
+      return null;
+    },
     setPrefs: (patch: Partial<Prefs>) => {
       if (prefsEntry) change<Prefs>(prefsEntry.id, patch);
       else create({ ...DEFAULT_PREFS, ...patch });

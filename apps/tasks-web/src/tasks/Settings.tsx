@@ -5,6 +5,7 @@ import { setTheme, THEMES, useTheme } from "../theme";
 import { shortDate, timeLabel, dayKey } from "./dates";
 import { Back } from "./pixels";
 import { currentEndpoint, deviceLabel, disablePush, enablePush, pushState, type PushState } from "./push";
+import { Agents } from "./Agents";
 import { ShortcutGrid } from "./Shortcuts";
 import type { Tasks } from "./store";
 import { normalize, type Entry, type List, type Prefs, type Task } from "./types";
@@ -216,9 +217,7 @@ export function Settings({ store, lists, account, remote, section, onRetag, onCl
           <Section id="shortcuts" title="Keyboard shortcuts">
             <ShortcutGrid />
           </Section>
-          <Section id="agents" title="Agent access">
-            <Row title="Let an agent use your tasks" hint="An AI agent can read and add tasks through MCP, with a key you can take back. Not set up on this account yet." />
-          </Section>
+          <Agents store={store} lists={lists} remote={remote} Section={Section} />
           <ImportExport store={store} lists={lists} />
         </div>
       </main>

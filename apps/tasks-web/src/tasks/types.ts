@@ -102,7 +102,33 @@ export const DEFAULT_PREFS: Prefs = {
   places: [],
 };
 
-export type Content = Task | List | Prefs;
+/**
+ * An AI agent connected through the prefill command-line app (MCP). It waits for approval;
+ * what it may see and do is set here, and deleting the record revokes it. The app on the
+ * person's computer reads this record before every call and writes the activity.
+ */
+export type Agent = {
+  type: "agent";
+  name: string;
+  /** What the agent called itself when it connected; how the command-line app finds this record. */
+  client: string;
+  approved: boolean;
+  /** List ids it may see; "" is the Inbox. */
+  lists: string[];
+  can: { add: boolean; complete: boolean; edit: boolean; delete: boolean };
+  created: number;
+  lastUsed: number | null;
+  /** The last 30 days, oldest first. */
+  activity: AgentActivity[];
+};
+/** What an agent may do, in a few words: "Read, add, complete" or "Read only". */
+export function abilities(a: Agent) {
+  const can = (["add", "complete", "edit", "delete"] as const).filter((k) => a.can[k]);
+  return can.length ? `Read, ${can.join(", ")}` : "Read only";
+}
+export type AgentActivity = { at: number; text: string; undo?: { kind: "added" | "completed"; task: string; next?: string | null }; undone?: boolean };
+
+export type Content = Task | List | Prefs | Agent;
 
 export type Entry<T extends Content = Content> = { id: string; version: number; data: T };
 
@@ -126,6 +152,19 @@ export function normalize(v: unknown): Content | null {
   if (v.type === "prefs") {
     const q = isObject(v.quiet) ? v.quiet : {};
     return { ...DEFAULT_PREFS, ...v, quiet: { ...DEFAULT_PREFS.quiet, ...q } } as Prefs;
+  }
+  if (v.type === "agent" && typeof v.client === "string") {
+    const can = isObject(v.can) ? v.can : {};
+    return {
+      name: v.client,
+      approved: false,
+      created: 0,
+      lastUsed: null,
+      ...v,
+      lists: Array.isArray(v.lists) ? v.lists.filter((x) => typeof x === "string") : [],
+      can: { add: can.add === true, complete: can.complete === true, edit: can.edit === true, delete: can.delete === true },
+      activity: Array.isArray(v.activity) ? v.activity.filter((a) => isObject(a) && typeof a.at === "number" && typeof a.text === "string") : [],
+    } as Agent;
   }
   if (v.type === "task" && typeof v.title === "string") {
     const p = v.priority;

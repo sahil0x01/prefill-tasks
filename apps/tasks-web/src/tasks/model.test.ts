@@ -7,7 +7,7 @@ import { addDays, dayKey, daysBetween, dueLabel, parseDay, timeLabel } from "./d
 import { parseQuick, cleanTag } from "./quick.ts";
 import { parseEstimate, parseSentence, tokenKey } from "./sentence.ts";
 import { byList, bySection, counts, inList, logbook, minutesLeft, orderBetween, retag, today, upcoming, viewFromPath, viewPath, withTag } from "./views.ts";
-import { newTask, normalize, type Entry, type Task } from "./types.ts";
+import { abilities, newTask, normalize, type Entry, type Task } from "./types.ts";
 
 const DAY = "2026-12-11"; // a Friday
 let n = 0;
@@ -267,4 +267,16 @@ test("tasks from before links, files and places read with empty ones", () => {
   assert.deepEqual([t.links, t.files, t.place], [[], [], null]);
   const n = newTask({ title: "New" });
   assert.deepEqual([n.links, n.files, n.place], [[], [], null]);
+});
+
+test("agent records keep only what the command-line app may rely on", () => {
+  const a = normalize({ type: "agent", client: "Claude Desktop", lists: ["", 3, "l1"], can: { add: true, delete: "yes" }, activity: [{ at: 1, text: "read 2 tasks" }, { text: "no time" }] });
+  assert.ok(a && a.type === "agent");
+  assert.equal(a.name, "Claude Desktop");
+  assert.equal(a.approved, false);
+  assert.deepEqual(a.lists, ["", "l1"]);
+  assert.deepEqual(a.can, { add: true, complete: false, edit: false, delete: false });
+  assert.equal(a.activity.length, 1);
+  assert.equal(abilities(a), "Read, add");
+  assert.equal(abilities({ ...a, can: { add: false, complete: false, edit: false, delete: false } }), "Read only");
 });

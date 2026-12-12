@@ -10,6 +10,7 @@ covers all of them.
 | --- | --- |
 | `apps/tasks-web` | The Tasks app (React 19, Vite, Tailwind v4). Crypto runs in a Web Worker with libsodium. Installable as a PWA on phones, tablets and desktops |
 | `apps/tasks-api` | Sync and file storage API (Rust, Axum, sqlx, Postgres). No accounts or billing of its own |
+| `apps/prefill-cli` | `prefill`, the command-line app that lets AI agents use your tasks over MCP |
 | `deploy/` | Production compose file, Caddy site blocks, backup scripts |
 
 The stack is the same as prefill Notes and prefill Journal. Sign-in, the plan, billing and
@@ -51,6 +52,7 @@ Journal, so all three can run side by side.
 
 ```bash
 cargo test -p tasks-api      # API units
+cargo test -p prefill-cli    # the command-line app: crypto against libsodium vectors, MCP tools
 TEST_DATABASE_URL=postgres://prefill@localhost:5436/prefill cargo test -p tasks-api
                              # also the storage-limit tests, against a real Postgres and a
                              # stand-in account service
@@ -160,6 +162,40 @@ Import and export use a plain JSON file; import adds and never replaces.
   saved by name in the encrypted settings record, from this device's location; the coordinates
   stay inside encrypted records. The server never learns them. They're meant to be watched by the
   phone app; the web app only stores them.
+
+## Agent access (MCP)
+
+AI agents use your tasks through `prefill`, a command-line app on your own computer. The
+server never sees a task: the app signs in like the web app does, unwraps your account key
+in memory and opens records itself.
+
+```bash
+cargo build --release -p prefill-cli      # target/release/prefill
+prefill unlock                            # asks for your email and password; keeps running
+```
+
+Then add it to the agent's MCP settings:
+
+```json
+{ "mcpServers": { "prefill-tasks": { "command": "prefill", "args": ["mcp", "serve"] } } }
+```
+
+- `prefill unlock` holds the key and listens on `~/.prefill/agent.sock` (owner only). Each
+  `prefill mcp serve` the agent starts passes its JSON-RPC lines to that socket. While nothing
+  is unlocked the agent still sees the tools, and each call says to run `prefill unlock`.
+  Ctrl-C signs out and the key is gone.
+- The first call makes an encrypted `agent` record. It waits in **Settings → Agent access**
+  until you approve it and pick its lists (the Inbox counts as one). Reading is allowed once
+  approved; adding, completing, editing and deleting each have a switch. Sharing is never
+  allowed, and a task with files can't be deleted by an agent.
+- The app reads the agent's record before every call, so a change in Settings counts at the
+  next call, and **Revoke** (deleting the record) stops it.
+- Every call is logged on the record, kept 30 days (at most 200 entries). Settings shows it,
+  and an added task or a completion can be undone there.
+- Tools: `list_lists`, `list_tasks`, `add_task`, `complete_task`, `update_task`,
+  `delete_task`. Completing a repeating task makes the next one, as in the app.
+- `PREFILL_URL` (default `https://tasks.prefill.here`), `PREFILL_EMAIL` and `PREFILL_SOCKET`
+  change the server, the email to sign in with and the socket path.
 
 ## Production
 
