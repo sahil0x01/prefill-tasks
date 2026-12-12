@@ -119,10 +119,6 @@ export const api = {
   putRecord: (id: string, baseVersion: number, ciphertext: string) =>
     call<Written>(`/api/records/${id}`, { base_version: baseVersion, ciphertext }, "PUT"),
   deleteRecord: (id: string, baseVersion: number) => call<Written>(`/api/records/${id}?base_version=${baseVersion}`, {}, "DELETE"),
-  /** Notes' records, through this host so the session cookie and the account key are the same. */
-  notesRecords: (since: number) => call<{ records: RemoteRecord[]; next: number; more: boolean }>(`/notes/api/records?since=${since}&limit=200`),
-  putNotesRecord: (id: string, baseVersion: number, ciphertext: string) =>
-    call<Written>(`/notes/api/records/${id}`, { base_version: baseVersion, ciphertext }, "PUT"),
   sessions: () => call<DeviceSession[]>("/api/account/sessions"),
   revokeSession: (id: string) => call<{ ok: true }>(`/api/account/sessions/${id}`, {}, "DELETE"),
   revokeOtherSessions: () => call<{ ok: true }>("/api/account/sessions/revoke-others", {}),

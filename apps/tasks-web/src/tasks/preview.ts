@@ -1,7 +1,6 @@
 import { ApiError } from "../api";
 import { addDays, dayKey } from "./dates";
 import type { Backend } from "./store";
-import { snippet, type NotePage, type NotesSource } from "./notePages";
 import { newTask, type Content } from "./types";
 
 /**
@@ -66,34 +65,6 @@ function seed(): { seq: number; rows: Row[] } {
   return { seq, rows };
 }
 
-/** A few Notes pages to link to, kept in this browser like the rest of the preview. */
-function previewNotes(): NotesSource {
-  const key = "prefill-tasks-preview-notes";
-  const now = Date.now();
-  const sample: NotePage[] = [
-    { id: "n-paperwork", title: "Home paperwork", where: "Home · Paperwork", snippet: "Insurance policy number, renewal on 12 Dec, agent contact…", updated: now - 86400_000 },
-    { id: "n-claim", title: "House insurance claim 2024", where: "Home · Paperwork", snippet: "Claim closed in March. Keep the surveyor report…", updated: now - 40 * 86400_000 },
-    { id: "n-parents", title: "Insurance notes for parents", where: "Personal · Family", snippet: "Compare the three plans before renewing…", updated: now - 9 * 86400_000 },
-    { id: "n-locks", title: "Postgres advisory locks", where: "Work · Reading", snippet: "pg_advisory_xact_lock is released at commit, so…", updated: now - 3 * 86400_000 },
-  ];
-  const load = (): NotePage[] => {
-    try {
-      return JSON.parse(localStorage.getItem(key) ?? "null") ?? sample;
-    } catch {
-      return sample;
-    }
-  };
-  return {
-    pages: async () => load(),
-    async create(title, body) {
-      const page: NotePage = { id: `n-${crypto.randomUUID()}`, title: title || "Untitled", where: "Tasks", snippet: snippet(body), updated: Date.now() };
-      localStorage.setItem(key, JSON.stringify([page, ...load()]));
-      return page;
-    },
-    href: () => "#",
-  };
-}
-
 export function previewBackend(): Backend {
   const db = load();
   const save = () => localStorage.setItem(KEY, JSON.stringify(db));
@@ -127,7 +98,6 @@ export function previewBackend(): Backend {
       save();
       return { storage_used_bytes: null };
     },
-    notes: previewNotes(),
     files: null,
   };
 }

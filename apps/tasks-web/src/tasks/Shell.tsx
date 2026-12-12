@@ -20,7 +20,7 @@ import { Board } from "./Board";
 import { Calendar } from "./Calendar";
 import { Heading } from "./Views";
 import type { Priority, Task } from "./types";
-import { NoteLinkDialog, PlaceDialog } from "./Extras";
+import { PlaceDialog } from "./Extras";
 import { sweepTrash, trashFiles, untrashFiles } from "./files";
 import { bySection, counts as countAll, inList, orderBetween, retag, logbook as logbookOf, sortLists, tagNames, today as todayOf, upcoming as upcomingOf, viewFromPath, viewPath, withTag, type View } from "./views";
 
@@ -87,7 +87,7 @@ export function TasksApp({
   const [detailFocus, setDetailFocus] = useState<DetailFocus>(null);
   const [picker, setPicker] = useState<{ id: string; focus: PickerFocus } | null>(null);
   /** The Notes link (N) or place reminder (O) dialog, for one task. */
-  const [extra, setExtra] = useState<{ id: string; kind: "link" | "place" } | null>(null);
+  const [extra, setExtra] = useState<{ id: string; kind: "place" } | null>(null);
   const [deleted, setDeleted] = useState<Task | null>(null);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
@@ -196,7 +196,7 @@ export function TasksApp({
   const duplicate = (id: string) => {
     const t = store.tasks.find((x) => x.id === id);
     if (!t) return;
-    // Files belong to one task: a copy keeps the links but not the files.
+    // Files belong to one task: a copy leaves them behind.
     const copy = store.addTask({ ...t.data, title: t.data.title, done: null, files: [], created: Date.now(), order: t.data.order + 0.5 });
     setSelected(copy);
     setOpen(copy);
@@ -312,9 +312,8 @@ export function TasksApp({
         case "e":
           if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus("estimate"));
           break;
-        case "n":
         case "o":
-          if (selected) (e.preventDefault(), setOpen(selected), setExtra({ id: selected, kind: k === "n" ? "link" : "place" }));
+          if (selected) (e.preventDefault(), setOpen(selected), setExtra({ id: selected, kind: "place" }));
           break;
         case "f":
           if (selected) (e.preventDefault(), setOpen(selected), setDetailFocus("file"));
@@ -529,8 +528,6 @@ export function TasksApp({
       onPick={(focus) => setPicker({ id: openTask.id, focus })}
       onClose={() => setOpen(null)}
       files={backend.files}
-      noteHref={backend.notes.href}
-      onLinkNote={() => setExtra({ id: openTask.id, kind: "link" })}
       onPlace={() => setExtra({ id: openTask.id, kind: "place" })}
       onFocusDone={() => setDetailFocus(null)}
     />
@@ -538,15 +535,7 @@ export function TasksApp({
   const extraTask = extra ? store.tasks.find((t) => t.id === extra.id) : undefined;
   const extraEl =
     extraTask &&
-    (extra!.kind === "link" ? (
-      <NoteLinkDialog
-        title={extraTask.data.title}
-        notes={backend.notes}
-        linked={extraTask.data.links}
-        onLink={(l) => store.editTask(extraTask.id, { links: [...extraTask.data.links.filter((x) => x.id !== l.id), l] })}
-        onClose={() => setExtra(null)}
-      />
-    ) : (
+    extra!.kind === "place" && (
       <PlaceDialog
         title={extraTask.data.title}
         current={extraTask.data.place}
@@ -555,7 +544,7 @@ export function TasksApp({
         onPlaces={(places) => store.setPrefs({ places })}
         onClose={() => setExtra(null)}
       />
-    ));
+    );
   const pickerTask = picker ? store.tasks.find((t) => t.id === picker.id) : undefined;
   const datePicker = pickerTask && (
     <DatePicker
@@ -587,7 +576,6 @@ export function TasksApp({
           { id: "tag", label: "Add tag to selected task", keys: ["T"], run: () => (setOpen(sel.id), setDetailFocus("tag")) },
           { id: "move", label: "Move selected task to a list", keys: ["M"], run: () => (setOpen(sel.id), setDetailFocus("list")) },
           { id: "estimate", label: "Estimate the selected task", keys: ["E"], run: () => (setOpen(sel.id), setDetailFocus("estimate")) },
-          { id: "link", label: "Link a Notes page to selected task", keys: ["N"], run: () => (setOpen(sel.id), setExtra({ id: sel.id, kind: "link" })) },
           { id: "place", label: "Remind at a place", keys: ["O"], run: () => (setOpen(sel.id), setExtra({ id: sel.id, kind: "place" })) },
           { id: "file", label: "Attach a file to selected task", keys: ["F"], run: () => (setOpen(sel.id), setDetailFocus("file")) },
           { id: "del", label: "Delete selected task", keys: ["Del"], run: () => removeTask(sel.id) },

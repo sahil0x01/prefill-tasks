@@ -244,7 +244,7 @@ impl Session {
                 let mut task = json!({
                     "type": "task", "title": title, "notes": "", "list": list, "due": null, "time": null, "priority": 0,
                     "repeat": null, "remind": null, "tags": [], "subtasks": [], "estimate": null, "section": null,
-                    "links": [], "files": [], "place": null, "done": null, "order": now, "created": now, "updated": now
+                    "files": [], "place": null, "done": null, "order": now, "created": now, "updated": now
                 });
                 apply(&mut task, args, &ctx)?;
                 let id = store.create(task).await?;
@@ -339,7 +339,7 @@ fn find_agent(store: &Store, name: &str) -> Option<(String, Value)> {
     store.of_type("agent").find(|(_, a)| a.get("client").and_then(Value::as_str) == Some(name)).map(|(id, a)| (id.clone(), a.clone()))
 }
 
-/// A task as the agent sees it: no file names, links or places, only what a to-do needs.
+/// A task as the agent sees it: no file names or places, only what a to-do needs.
 fn view(id: &str, t: &Value, ctx: &Ctx) -> Value {
     let subs: Vec<Value> = t.get("subtasks").and_then(Value::as_array).map(|a| a.iter().map(|s| json!({ "title": s.get("title"), "done": s.get("done") })).collect()).unwrap_or_default();
     let mut v = json!({

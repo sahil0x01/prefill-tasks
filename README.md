@@ -145,15 +145,8 @@ defaults) are one more encrypted record, so they follow the account to every dev
 is per device. Account, security and billing parts talk to the shared prefill account service.
 Import and export use a plain JSON file; import adds and never replaces.
 
-## Notes links, files and places
+## Files and places
 
-- **Notes pages (N).** Tasks reads Notes' encrypted records through `/notes/api/records` on its
-  own host (Caddy strips `/notes` and sends them to `notes-api`), so the session cookie is the
-  same and Notes checks the session and counts storage as it always does. They're opened in the
-  crypto worker with the shared account key and searched on the device; nothing about a page is
-  sent anywhere else. "New Notes page from this task" makes a page in a `Tasks` notebook (made if
-  missing). A linked page opens in Notes at `/?page=<id>`. In development set `NOTES_DEV_URL` if
-  the Notes API isn't on port 8080.
 - **Files (F).** Encrypted in the worker (`sealBlob`), reserved against the account's storage,
   then put in R2 over a signed URL. Removing one deletes it at once; deleting a task deletes its
   files when Undo is gone (a closed tab finishes the job next time it opens). A repeating task's

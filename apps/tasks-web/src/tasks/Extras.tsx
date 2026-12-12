@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { usePhone } from "../device";
-import { errorMessage } from "../api";
-import { Search } from "./pixels";
-import { searchPages, type NotePage, type NotesSource } from "./notePages";
-import type { NoteLink, Place, PlaceReminder } from "./types";
+import type { Place, PlaceReminder } from "./types";
 
 /** The same notched, shadowed box as the command palette. */
 function Modal({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
@@ -29,117 +26,6 @@ function Footer({ children, onCancel, ok, onOk, disabled }: { children?: React.R
         {ok} <span className="kbd max-md:hidden">Enter</span>
       </button>
     </div>
-  );
-}
-
-/**
- * N: find a Notes page to link to this task, or make one from it. The pages are read and searched
- * on this device; the server only ever hands over their encrypted records.
- */
-export function NoteLinkDialog({
-  title,
-  notes,
-  linked,
-  onLink,
-  onClose,
-}: {
-  title: string;
-  notes: NotesSource;
-  linked: NoteLink[];
-  onLink: (link: NoteLink) => void;
-  onClose: () => void;
-}) {
-  const [pages, setPages] = useState<NotePage[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [at, setAt] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const listRef = useRef<HTMLDivElement>(null);
-  const linkedIds = useMemo(() => new Set(linked.map((l) => l.id)), [linked]);
-
-  useEffect(() => {
-    let live = true;
-    notes.pages().then(
-      (p) => live && setPages(p),
-      (e) => live && setFailed(errorMessage(e)),
-    );
-    return () => void (live = false);
-  }, [notes]);
-
-  const found = useMemo(() => (pages ? searchPages(pages, q).slice(0, 30) : []), [pages, q]);
-  // The last row is always "New Notes page from this task".
-  const count = found.length + 1;
-  useEffect(() => setAt(0), [q]);
-  useEffect(() => listRef.current?.querySelector(`[data-i="${at}"]`)?.scrollIntoView({ block: "nearest" }), [at]);
-
-  const make = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const p = await notes.create(title.trim() || "Untitled", "");
-      onLink({ id: p.id, title: p.title, where: p.where });
-      onClose();
-    } catch (e) {
-      setFailed(errorMessage(e));
-      setBusy(false);
-    }
-  };
-  const choose = (i: number) => {
-    if (i === found.length) return void make();
-    const p = found[i];
-    if (!p) return;
-    if (!linkedIds.has(p.id)) onLink({ id: p.id, title: p.title, where: p.where });
-    onClose();
-  };
-  const onKey = (e: React.KeyboardEvent) => {
-    e.stopPropagation();
-    if (e.key === "Escape") (e.preventDefault(), onClose());
-    else if (e.key === "ArrowDown") (e.preventDefault(), setAt((i) => Math.min(count - 1, i + 1)));
-    else if (e.key === "ArrowUp") (e.preventDefault(), setAt((i) => Math.max(0, i - 1)));
-    else if (e.key === "Enter") (e.preventDefault(), choose(at));
-  };
-
-  const row = "flex w-full items-start gap-3 px-4 py-2.5 text-left data-[on=true]:bg-ink data-[on=true]:text-paper max-md:min-h-12";
-  return (
-    <Modal label="Link a Notes page" onClose={onClose}>
-      <div onKeyDown={onKey}>
-        <div className="border-b border-hair px-4 pb-1 pt-3 font-mono text-[12px] text-muted">
-          Link a Notes page to: <span className="text-ink">{title || "Untitled"}</span>
-        </div>
-        <div className="flex items-center gap-3 border-b border-ink px-4 py-3">
-          <Search />
-          <input autoFocus aria-label="Search Notes pages" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search your pages" className="min-w-0 flex-1 bg-transparent text-[16px] outline-none" />
-          <span className="kbd max-md:hidden">N</span>
-        </div>
-        <div ref={listRef} role="listbox" aria-label="Notes pages" className="max-h-[min(380px,55dvh)] overflow-y-auto py-1">
-          {failed && <p className="px-4 py-3 text-[14px] text-muted">{`Couldn't read your Notes pages. ${failed}`}</p>}
-          {!pages && !failed && <p className="px-4 py-3 font-mono text-[12px] text-muted">Opening your pages on this device…</p>}
-          {pages && found.length === 0 && <p className="px-4 py-3 text-[14px] text-muted">{pages.length ? "No page matches." : "You have no Notes pages yet."}</p>}
-          {found.map((p, i) => (
-            <button key={p.id} type="button" role="option" aria-selected={i === at} data-i={i} data-on={i === at} className={row} onMouseMove={() => setAt(i)} onClick={() => choose(i)}>
-              <span className="min-w-0 flex-1">
-                <span className="flex items-baseline gap-2">
-                  <span className="truncate text-[14px] font-medium">{p.title}</span>
-                  {p.where && <span className="flex-none font-mono text-[11.5px] opacity-70">{p.where}</span>}
-                </span>
-                {p.snippet && <span className="block truncate text-[13px] opacity-70">{p.snippet}</span>}
-              </span>
-              {linkedIds.has(p.id) ? <span className="flex-none font-mono text-[11.5px] opacity-70">Linked</span> : i === at && <span className="kbd flex-none max-md:hidden">Enter</span>}
-            </button>
-          ))}
-          <button type="button" role="option" aria-selected={at === found.length} data-i={found.length} data-on={at === found.length} disabled={busy} className={`${row} border-t border-hair`} onMouseMove={() => setAt(found.length)} onClick={() => void make()}>
-            <span className="w-3 font-mono">+</span>
-            <span className="flex-1 text-[14px]">{busy ? "Making the page…" : "New Notes page from this task"}</span>
-          </button>
-        </div>
-        <p className="border-t border-hair px-4 py-2.5 text-[12.5px] leading-[1.5] text-muted">
-          Tasks opens your Notes pages with the same prefill account key. They are read and searched on this device only.
-        </p>
-        <Footer onCancel={onClose} ok={at === found.length ? "Make page" : "Link page"} onOk={() => choose(at)} disabled={!pages && at !== found.length}>
-          <span className="kbd">↑</span> <span className="kbd">↓</span> to move
-        </Footer>
-      </div>
-    </Modal>
   );
 }
 

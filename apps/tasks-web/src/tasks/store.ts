@@ -6,7 +6,6 @@ import { DEFAULT_PREFS, normalize, type Agent, type Content, type Entry, type Li
 import { PATTERNS, newTask, type Repeat } from "./types";
 import { dayKey } from "./dates";
 import { nextDue } from "./when";
-import { notesSource, type NotesSource } from "./notes";
 import { fileStore, type FileStore } from "./files";
 
 export type Status = "loading" | "ready" | "error";
@@ -22,8 +21,6 @@ export type Backend = {
   pull(since: number): Promise<{ records: { id: string; version: number; deleted: boolean; data: unknown }[]; next: number; more: boolean }>;
   put(id: string, baseVersion: number, data: Content): Promise<{ version: number; storage_used_bytes: number | null }>;
   remove(id: string, baseVersion: number): Promise<{ storage_used_bytes: number | null }>;
-  /** Notes pages to link tasks to. */
-  notes: NotesSource;
   /** Where attached files are kept, or null where files can't be kept. */
   files: FileStore | null;
 };
@@ -41,7 +38,6 @@ export const encrypted: Backend = {
     return api.putRecord(id, base, await vault.sealRecord(id, data));
   },
   remove: (id, base) => api.deleteRecord(id, base),
-  notes: notesSource,
   files: fileStore,
 };
 

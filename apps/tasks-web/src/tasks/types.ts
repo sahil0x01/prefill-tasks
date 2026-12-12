@@ -28,8 +28,6 @@ export type Task = {
   estimate: number | null;
   /** The section of its list it sits in (a board column), or null for the first. */
   section: string | null;
-  /** Notes pages linked to it. The title and place are kept so the row reads offline. */
-  links: NoteLink[];
   /** Files attached to it. Their bytes are encrypted here and kept in object storage under each id. */
   files: Attachment[];
   /** Remind on arriving at or leaving a place. Only the phone app watches location; it never reaches the server. */
@@ -57,7 +55,6 @@ export type List = {
 
 export type Section = { id: string; name: string };
 
-export type NoteLink = { id: string; title: string; where: string };
 export type Attachment = { id: string; name: string; mime: string; size: number; added: number };
 /** A place saved by name. The coordinates stay inside the encrypted record. */
 export type Place = { id: string; name: string; lat: number; lng: number };
@@ -179,7 +176,6 @@ export function normalize(v: unknown): Content | null {
       subtasks: [],
       estimate: null,
       section: null,
-      links: [],
       files: [],
       place: null,
       done: null,
@@ -188,6 +184,8 @@ export function normalize(v: unknown): Content | null {
       updated: 0,
       ...v,
       priority: p === 1 || p === 2 || p === 3 ? p : 0,
+      // Links to Notes pages were taken out; old ones are dropped when the task is next saved.
+      links: undefined,
     } as unknown as Task;
   }
   return null;
@@ -198,7 +196,7 @@ export const isList = (e: Entry): e is Entry<List> => e.data.type === "list";
 
 export function newTask(fields: Partial<Task> & { title: string }): Task {
   const now = Date.now();
-  return { type: "task", notes: "", list: "", due: null, time: null, priority: 0, repeat: null, remind: null, tags: [], subtasks: [], estimate: null, section: null, links: [], files: [], place: null, done: null, order: now, created: now, updated: now, ...fields };
+  return { type: "task", notes: "", list: "", due: null, time: null, priority: 0, repeat: null, remind: null, tags: [], subtasks: [], estimate: null, section: null, files: [], place: null, done: null, order: now, created: now, updated: now, ...fields };
 }
 
 /** The sidebar's swatches, in the order new lists take them. */

@@ -73,8 +73,6 @@ export function Detail({
   onPick,
   onClose,
   files,
-  noteHref,
-  onLinkNote,
   onPlace,
   onFocusDone,
 }: {
@@ -92,8 +90,6 @@ export function Detail({
   onClose: () => void;
   /** Where attached files are kept, or null where they can't be. */
   files: FileStore | null;
-  noteHref: (id: string) => string;
-  onLinkNote: () => void;
   onPlace: () => void;
   /** The focus asked for has been acted on, so the same key can ask again. */
   onFocusDone: () => void;
@@ -380,36 +376,6 @@ export function Detail({
         </Field>
       </div>
 
-      <section aria-labelledby="links-h" className="px-4 pt-5 max-md:px-0">
-        <h2 id="links-h" className="mb-1.5 text-[13px] font-semibold max-md:px-4 max-md:font-mono max-md:font-normal max-md:text-muted">
-          {t.links.length > 1 ? "Linked pages" : "Linked page"}
-        </h2>
-        <ul>
-          {t.links.map((l) => (
-            <li key={l.id} className="flex items-center gap-2.5 border-b border-row py-1.5 max-md:px-4">
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[14px]">{l.title || "Untitled"}</span>
-                <span className="block truncate font-mono text-[11.5px] text-muted">{`Notes${l.where ? ` · ${l.where}` : ""}`}</span>
-              </span>
-              <a href={noteHref(l.id)} target="_blank" rel="noopener" className="flex h-8 items-center border border-ink px-2.5 text-[13px] max-md:h-10">
-                Open
-              </a>
-              <button type="button" aria-label={`Unlink ${l.title}`} onClick={() => onEdit({ links: t.links.filter((x) => x.id !== l.id) })} className="grid size-7 place-items-center text-muted hover:text-ink">
-                <Close size={8} />
-              </button>
-            </li>
-          ))}
-          <li className="max-md:px-4">
-            <button type="button" onClick={onLinkNote} className="flex h-9 w-full items-center gap-2.5 text-left text-[14px] text-muted hover:text-ink max-md:h-11">
-              <span className="grid w-[18px] place-items-center">
-                <Plus />
-              </span>
-              <span className="flex-1">{t.links.length ? "Link another page" : "Link a Notes page"}</span>
-              <span className="kbd">N</span>
-            </button>
-          </li>
-        </ul>
-      </section>
 
       <section
         aria-labelledby="files-h"

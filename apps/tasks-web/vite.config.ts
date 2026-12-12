@@ -7,8 +7,6 @@ import tailwindcss from "@tailwindcss/vite";
 const TASKS_API = "http://127.0.0.1:8083";
 export default defineConfig(({ mode }) => {
   const ACCOUNTS = loadEnv(mode, ".", "ACCOUNTS_").ACCOUNTS_DEV_URL || "http://127.0.0.1:8081";
-  // Notes' API, for linking tasks to pages. Set NOTES_DEV_URL when it runs elsewhere.
-  const NOTES = loadEnv(mode, ".", "NOTES_").NOTES_DEV_URL || "http://127.0.0.1:8080";
   return {
   plugins: [react(), tailwindcss()],
   worker: { format: "es" },
@@ -20,7 +18,6 @@ export default defineConfig(({ mode }) => {
       "/api/reminders": TASKS_API,
       "/api/push": TASKS_API,
       "/api/health": TASKS_API,
-      "/notes/api": { target: NOTES, rewrite: (p: string) => p.replace(/^\/notes/, "") },
       "/api": ACCOUNTS,
     },
   },
