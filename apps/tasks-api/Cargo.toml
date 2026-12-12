@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+prefill-account = { git = "https://github.com/sahil0x01/prefill-accounts" }
 anyhow = "1.0.105"
 axum = "0.8.9"
 base64 = "0.23.1"

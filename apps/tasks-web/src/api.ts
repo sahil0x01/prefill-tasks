@@ -39,7 +39,7 @@ async function call<T>(path: string, body?: unknown, method?: "PUT" | "DELETE" |
   if (res.ok && typeof who === "string") reportUser(who);
   if (!res.ok) {
     // Signed out from another device, or the session ran out: let the app go back to the login screen.
-    if (res.status === 401 && data.error === "unauthorized" && path !== "/api/me") dispatchEvent(new Event(SESSION_ENDED));
+    if (res.status === 401 && data.error === "unauthorized" && path !== "/api/account/me") dispatchEvent(new Event(SESSION_ENDED));
     // A 5xx is ours to fix. The request id ties this report to the server's log line and its own report.
     if (res.status >= 500) void report("api", new ApiError(data.error ?? "server_error", res.status), { route: `${method ?? (body === undefined ? "GET" : "POST")} ${routeOf(path)}`, request_id: res.headers.get("x-request-id") ?? "", status: String(res.status) });
     throw new ApiError(data.error ?? "server_error", res.status);
@@ -52,7 +52,7 @@ export type RemoteRecord = { id: string; version: number; seq: number; deleted: 
 /** `storage_used_bytes` is the whole account's use across every prefill app, when the account service said. */
 export type Written = { version: number; seq: number; storage_used_bytes: number | null };
 
-export type PlanInfo = { id: string; name: string; storage_limit_bytes: number; price_monthly_cents: number; price_yearly_cents: number };
+export type PlanInfo = { id: string; name: string; paid: boolean; storage_limit_bytes: number; price_monthly_cents: number; price_yearly_cents: number };
 export type Billing = {
   enabled: boolean;
   plans: PlanInfo[];
@@ -79,7 +79,7 @@ export const api = {
   /** The signed-in account, or null when there is no session. */
   async me(): Promise<Me | null> {
     try {
-      return await call<Me>("/api/me");
+      return await call<Me>("/api/account/me");
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return null;
       throw e;
@@ -125,8 +125,9 @@ export const api = {
   changeEmail: (currentAuthKey: string, newEmail: string) => call<{ ok: true }>("/api/account/email", { current_auth_key: currentAuthKey, new_email: newEmail }),
   confirmEmailChange: (token: string) => call<{ ok: true }>("/api/auth/confirm-email-change", { token }),
   billing: () => call<Billing>("/api/billing"),
-  checkout: (plan: string, interval: "month" | "year") => call<{ url: string }>("/api/billing/checkout", { plan, interval }),
-  changePlan: (plan: string, interval: "month" | "year") => call<{ ok: true }>("/api/billing/change", { plan, interval }),
+  /** One plan covers every prefill app, so only the billing period is chosen. */
+  checkout: (interval: "month" | "year") => call<{ url: string }>("/api/billing/checkout", { interval }),
+  changePlan: (interval: "month" | "year") => call<{ ok: true }>("/api/billing/change", { interval }),
   cancelPlan: () => call<{ ok: true }>("/api/billing/cancel", {}),
   resumePlan: () => call<{ ok: true }>("/api/billing/resume", {}),
   billingPortal: () => call<{ url: string }>("/api/billing/portal", {}),

@@ -52,8 +52,6 @@ pub struct AppState {
     pub limits: Arc<Limits>,
     /// The shared prefill account service: who is calling, and storage on their plan.
     pub accounts: Arc<accounts::Accounts>,
-    /// People whose storage count may need resending.
-    pub drift: Arc<usage::Drift>,
     /// None until a VAPID key is configured; reminders are then kept but not sent.
     pub push: Option<Arc<reminders::Push>>,
     /// None until R2 (or another S3-compatible bucket) is configured.
@@ -114,8 +112,7 @@ fn router(state: AppState) -> Router {
         .route("/api/blobs/{id}", get(blobs::download).delete(blobs::remove))
         .route("/api/blobs/{id}/commit", post(blobs::commit))
         // For the account service only. Never routed from the internet (see deploy/shared-caddy.Caddyfile).
-        .route("/internal/usage/{user}", get(usage::internal_usage))
-        .route("/internal/users/{user}/purge", post(usage::internal_purge))
+        .route("/internal/purge", post(usage::internal_purge))
         // One line per request: status and time, inside the request's own span (id, route).
         .layer(
             TraceLayer::new_for_http()
@@ -174,6 +171,10 @@ async fn run() -> anyhow::Result<()> {
     let bind: SocketAddr = std::env::var("BIND_ADDR")
         .unwrap_or_else(|_| "127.0.0.1:8083".into())
         .parse()?;
+    // ACCOUNTS_URL, INTERNAL_TOKEN and APP_ID (defaults to `tasks`), read by the account library.
+    if std::env::var("APP_ID").map_or(true, |v| v.is_empty()) {
+        std::env::set_var("APP_ID", "tasks");
+    }
     let schema = std::env::var("DATABASE_SCHEMA").unwrap_or_else(|_| DEFAULT_SCHEMA.into());
     let db = connect(&database_url, &schema).await?;
     tracing::info!(schema, "migrations applied");
@@ -181,8 +182,7 @@ async fn run() -> anyhow::Result<()> {
     let state = AppState {
         db,
         limits: Arc::new(Limits::new()),
-        accounts: Arc::new(accounts::Accounts::from_env()?),
-        drift: Arc::new(usage::Drift::default()),
+        accounts: Arc::new(accounts::Accounts::from_env().map_err(|e| anyhow::anyhow!(e))?),
         push: reminders::Push::from_env()?.map(Arc::new),
         store: s3::ObjectStore::from_env()?.map(Arc::new),
     };

@@ -6,7 +6,7 @@ import tailwindcss from "@tailwindcss/vite";
 // files, the shared account service for everything about the account.
 const TASKS_API = "http://127.0.0.1:8083";
 export default defineConfig(({ mode }) => {
-  const ACCOUNTS = loadEnv(mode, ".", "ACCOUNTS_").ACCOUNTS_DEV_URL || "http://127.0.0.1:8081";
+  const ACCOUNTS = loadEnv(mode, ".", "ACCOUNTS_").ACCOUNTS_DEV_URL || "http://127.0.0.1:8090";
   return {
   plugins: [react(), tailwindcss()],
   worker: { format: "es" },

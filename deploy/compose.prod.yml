@@ -7,7 +7,7 @@
 #     whether there is room on their plan before every write
 #   - the shared Postgres is `postgres`; Tasks' tables live in schema prefill_tasks
 #
-# Usage, from /opt/prefill-tasks (.env holds DATABASE_URL, ACCOUNTS_URL and ACCOUNTS_INTERNAL_SECRET, mode 600;
+# Usage, from /opt/prefill-tasks (.env holds DATABASE_URL and INTERNAL_TOKEN, mode 600;
 # --env-file lets the build read VITE_SENTRY_DSN and TRACKER_ORIGIN from it too):
 #   docker compose --env-file .env -f deploy/compose.prod.yml up -d --build
 name: prefill-tasks-prod
@@ -49,6 +49,8 @@ services:
     environment:
       BIND_ADDR: 0.0.0.0:8080
       TRUST_PROXY: "true"
+      APP_ID: tasks
+      ACCOUNTS_URL: ${ACCOUNTS_URL:-http://accounts-api:8090}
       LOG_FORMAT: json
     networks:
       shared:

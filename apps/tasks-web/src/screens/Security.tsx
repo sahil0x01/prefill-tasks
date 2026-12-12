@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useEffect } from "react";
-import { api, errorMessage, type Billing, type DeviceSession, type Me } from "../api";
+import { api, errorMessage, type Billing, type DeviceSession, type Me, type PlanInfo } from "../api";
 import { formatBytes, formatPrice } from "../format";
 import { vault, type RecoveryKeyChange } from "../crypto/client";
 import { Button, Card, Field, FormError } from "../ui";
@@ -183,6 +183,12 @@ function RecoveryKey({ me, onChanged }: { me: Me; onChanged: (me: Me) => void })
   );
 }
 
+function priceLine(p: PlanInfo, interval: "month" | "year"): string {
+  const cents = interval === "year" ? p.price_yearly_cents : p.price_monthly_cents;
+  if (cents <= 0) return "Price not set yet";
+  return interval === "year" ? `${formatPrice(cents)} / year` : `${formatPrice(cents)} / month`;
+}
+
 /** Plan, storage and upgrading. Payment happens on the payment provider's page; no card detail touches this app. */
 function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => void; onBack: () => void }) {
   const [billing, setBilling] = useState<Billing | null>(null);
@@ -199,8 +205,9 @@ function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => vo
   const cur = billing?.current;
   const used = cur?.storage_used_bytes ?? me.plan.storage_used_bytes;
   const full = used >= limit;
-  const free = billing?.plans.find((p) => p.price_monthly_cents === 0);
-  const paid = billing?.plans.filter((p) => p.price_monthly_cents > 0) ?? [];
+  // One prefill plan covers every app; `paid` says which is which, since a price may not be set yet.
+  const free = billing?.plans.find((p) => !p.paid);
+  const paid = billing?.plans.filter((p) => p.paid) ?? [];
 
   async function go(key: string, start: () => Promise<{ url: string }>) {
     if (busy) return;
@@ -246,6 +253,7 @@ function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => vo
         <p className="text-[14px]">
           <span className="font-medium">{me.plan.name}</span> · {formatBytes(used)} of {formatBytes(limit)} used
         </p>
+        <p className="text-[13px] leading-[1.55] text-muted">Your plan and storage are shared by every prefill app you use: Notes, Journal and Tasks.</p>
         <div role="meter" aria-label="Storage used" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={used} className="flex gap-[2px]">
           {Array.from({ length: 20 }, (_, i) => (
             <span key={i} className={`h-2 flex-1 ${used > 0 && i < Math.max(1, Math.round((used / limit) * 20)) ? "bg-ink" : "bg-hair"}`} />
@@ -281,22 +289,22 @@ function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => vo
                       <span>
                         <span className="block text-[15px] font-semibold">{p.name} · {formatBytes(p.storage_limit_bytes)}</span>
                         <span className="block font-mono text-[12px] text-muted">
-                          {interval === "year" ? `${formatPrice(p.price_yearly_cents)} / year` : `${formatPrice(p.price_monthly_cents)} / month`}
+                          {priceLine(p, interval)}
                         </span>
                       </span>
                       {here ? (
                         <span className="font-mono text-[12px] text-muted">Your plan</span>
                       ) : subscribed ? (
-                        <Button type="button" variant="plain" busy={busy === p.id} disabled={short > 0} onClick={() => act(p.id, () => api.changePlan(p.id, interval))}>
-                          {smaller ? "Downgrade" : "Switch"}
+                        <Button type="button" variant="plain" busy={busy === p.id} disabled={short > 0} onClick={() => act(p.id, () => api.changePlan(interval))}>
+                          {smaller ? "Downgrade" : `Switch to ${interval === "year" ? "yearly" : "monthly"}`}
                         </Button>
                       ) : (
-                        <Button type="button" busy={busy === p.id} onClick={() => go(p.id, () => api.checkout(p.id, interval))}>Upgrade</Button>
+                        <Button type="button" busy={busy === p.id} onClick={() => go(p.id, () => api.checkout(interval))}>Upgrade</Button>
                       )}
                     </div>
                     {short > 0 && (
                       <Notice>
-                        You store {formatBytes(used)}, and {p.name} holds {formatBytes(p.storage_limit_bytes)}. Export your tasks and delete at least {formatBytes(short)}, then come back to switch.{" "}
+                        You store {formatBytes(used)}, and {p.name} holds {formatBytes(p.storage_limit_bytes)}. Across your prefill apps, export and delete at least {formatBytes(short)}, then come back to switch.{" "}
                         <button type="button" onClick={onBack} className="font-medium underline">Back to the desk</button>
                       </Notice>
                     )}
@@ -313,12 +321,12 @@ function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => vo
               <Button type="button" variant="plain" busy={busy === "resume"} onClick={() => act("resume", api.resumePlan)}>Keep my plan (undo cancel)</Button>
             ) : over(free) > 0 ? (
               <Notice>
-                To cancel, your tasks have to fit the free plan ({formatBytes(free.storage_limit_bytes)}). You store {formatBytes(used)}. Export everything, then delete at least {formatBytes(over(free))}.{" "}
+                To cancel, what you store across your prefill apps has to fit the free plan ({formatBytes(free.storage_limit_bytes)}). You store {formatBytes(used)}. Export everything, then delete at least {formatBytes(over(free))}.{" "}
                 <button type="button" onClick={onBack} className="font-medium underline">Back to the desk</button>
               </Notice>
             ) : confirmCancel ? (
               <div className="flex flex-col gap-3 border border-ink p-3.5">
-                <p className="text-[13.5px] leading-[1.55]">Your plan stays until {when}, then you move to the free plan ({formatBytes(free.storage_limit_bytes)}). Your tasks are kept, and you've {formatBytes(used)} stored, which fits.</p>
+                <p className="text-[13.5px] leading-[1.55]">Your plan stays until {when}, then every prefill app moves to the free plan ({formatBytes(free.storage_limit_bytes)}). Everything you stored is kept, and you've {formatBytes(used)} stored, which fits.</p>
                 <div className="flex gap-2">
                   <Button type="button" busy={busy === "cancel"} onClick={() => act("cancel", api.cancelPlan)}>Cancel at {when}</Button>
                   <Button type="button" variant="plain" onClick={() => setConfirmCancel(false)}>Keep my plan</Button>
@@ -340,7 +348,7 @@ function PlanCard({ me, onChanged, onBack }: { me: Me; onChanged: (me: Me) => vo
   );
 }
 
-/** Deleting the account removes every note on the server, and ends any paid plan. */
+/** Deleting the account removes everything it stored in every prefill app, and ends any paid plan. */
 function DeleteAccount({ me }: { me: Me }) {
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -375,7 +383,7 @@ function DeleteAccount({ me }: { me: Me }) {
       <form onSubmit={submit} className="flex flex-col gap-4 p-6">
         <h2 id="delete" className="scroll-mt-6 text-[17px] font-semibold">Delete account</h2>
         <p className="text-[13.5px] leading-[1.55] text-muted">
-          This deletes your account and every page on our server, and ends a paid plan. It can't be undone. Export your tasks first if you want a copy.
+          This deletes your prefill account, which you use for Notes, Journal and Tasks. Everything you stored in every prefill app is removed from our server, and a paid plan ends. It can't be undone. Export from each app first if you want a copy.
         </p>
         {!open ? (
           <Button type="button" variant="plain" onClick={() => setOpen(true)}>Delete my account…</Button>

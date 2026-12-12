@@ -78,10 +78,6 @@ pub fn b64_decode(s: &str, len: std::ops::RangeInclusive<usize>) -> Option<Vec<u
     len.contains(&bytes.len()).then_some(bytes)
 }
 
-pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,10 +100,4 @@ mod tests {
         assert_eq!(b64_decode("not base64!", 1..=64), None);
     }
 
-    #[test]
-    fn constant_time_eq() {
-        assert!(ct_eq(b"abc", b"abc"));
-        assert!(!ct_eq(b"abc", b"abd"));
-        assert!(!ct_eq(b"abc", b"ab"));
-    }
 }

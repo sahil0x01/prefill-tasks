@@ -163,7 +163,7 @@ pub async fn put(
     let seq = match written {
         Ok(seq) => seq,
         Err(e) => {
-            usage::undo_reserve(&state, user.id, delta);
+            usage::undo_reserve(&state, user.id, delta).await;
             return Err(db_error(e));
         }
     };
@@ -171,7 +171,7 @@ pub async fn put(
         Some(u) => Some(u),
         None => usage::release(&state, user.id, -delta).await,
     };
-    Ok(Json(PutResponse { version: next_version, seq, storage_used_bytes: now.map(|u| u.used_bytes) }))
+    Ok(Json(PutResponse { version: next_version, seq, storage_used_bytes: now.map(|u| u.used) }))
 }
 
 pub async fn delete(
@@ -215,7 +215,7 @@ pub async fn delete(
         .map_err(db_error)?;
     tx.commit().await.map_err(db_error)?;
     let now = usage::release(&state, user.id, old.size).await;
-    Ok(Json(PutResponse { version: old.version + 1, seq, storage_used_bytes: now.map(|u| u.used_bytes) }))
+    Ok(Json(PutResponse { version: old.version + 1, seq, storage_used_bytes: now.map(|u| u.used) }))
 }
 
 pub async fn list(

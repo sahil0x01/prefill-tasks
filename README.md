@@ -43,7 +43,7 @@ pnpm install && pnpm dev     # the app on :5183
 ```
 
 Sign-in needs the account service running too (`ACCOUNTS_URL`, default
-`http://127.0.0.1:8081`). The dev server splits `/api` the way production's Caddy does:
+`http://127.0.0.1:8090`). The dev server splits `/api` the way production's Caddy does:
 `/api/records`, `/api/blobs` and `/api/health` go to Tasks, everything else under `/api` to
 the account service (set `ACCOUNTS_DEV_URL` to move it). Ports differ from Notes and
 Journal, so all three can run side by side.
@@ -76,7 +76,7 @@ a task is in, not its due date.
 | Endpoint | |
 | --- | --- |
 | `GET /api/records?since=N` | Encrypted records changed after change-feed position N (paged) |
-| `PUT /api/records/{id}` `{base_version, ciphertext}` | Create (`base_version` 0) or update; `409 version_conflict`, `402 storage_full`, `403 email_unverified` |
+| `PUT /api/records/{id}` `{base_version, ciphertext}` | Create (`base_version` 0) or update; `409 version_conflict`, `413 storage_full`, `403 email_unverified` |
 | `DELETE /api/records/{id}?base_version=N` | Delete a record and free its storage |
 | `POST /api/blobs` … | Attached files, encrypted and uploaded straight to R2 (optional) |
 
@@ -84,36 +84,37 @@ a task is in, not its due date.
 only the account service can enforce it. Tasks keeps no counter of its own:
 
 1. Before a write that grows what someone stores, Tasks holds a per-person lock and
-   *reserves* the extra bytes with the account service. A full account gets `402
+   *reserves* the extra bytes with the account service. A full account gets `413
    storage_full` and nothing is written. If the account service can't be reached, the write
    is refused (`503`) rather than written uncounted.
 2. If the write then fails, the reservation is given back.
 3. After a write that shrinks or deletes, Tasks *releases* the freed bytes. Shrinking and
    deleting always work, even on a full account.
-4. Every hour Tasks sends the exact total it holds for each recently active person (and for
-   anyone whose release failed), so a lost message can't leave the count wrong for long.
+4. Every hour Tasks sends the exact total it holds for everyone it has stored anything for,
+   including people who have since deleted it all, so a lost message can't leave the count
+   wrong for long.
 
 The tests in `apps/tasks-api/src/limit_tests.rs` cover each of these, plus storage used in
 other apps counting against the same limit, and parallel writes that can't overshoot it.
 
 ### The account service contract
 
-What Tasks calls, over the private network, with `Authorization: Bearer
-{ACCOUNTS_INTERNAL_SECRET}`:
+Tasks uses the shared `prefill-account` crate from
+[prefill-accounts](https://github.com/sahil0x01/prefill-accounts), the same client Notes and
+Journal use, so the contract lives in one place. Over the private network, with
+`Authorization: Bearer {INTERNAL_TOKEN}`:
 
 | Call | Answer |
 | --- | --- |
-| `GET /internal/session` with `X-Session-Token: <cookie value>` | `200 {"user": {"id", "email_verified"}, "plan": {"id", "storage_limit_bytes"}}`, `401` if unknown |
-| `POST /internal/usage/reserve` `{"user_id", "product": "tasks", "delta_bytes"}` | `200 {"used_bytes", "limit_bytes"}`, `402 {"error": "storage_full"}` |
-| `POST /internal/usage/release` (same body) | `200 {"used_bytes", "limit_bytes"}` |
-| `PUT /internal/usage/{user_id}/tasks` `{"bytes"}` | `200 {"used_bytes", "limit_bytes"}` |
+| `GET /internal/session` with `X-Prefill-Session: <cookie value>` | The account, its email status and its plan; `401` if unknown |
+| `POST /internal/usage` `{user_id, app: "tasks", delta, op_id}` | `{used, limit, app_used}`; `413 storage_full`, `403 email_unverified`. A retried `op_id` counts once |
+| `PUT /internal/usage` `{app: "tasks", totals: [{user_id, bytes}]}` | The hourly recount; fixes any count that drifted |
 
-What Tasks answers for the account service (same bearer secret; never routed publicly):
+What Tasks answers for the account service (same bearer token; never routed publicly):
 
 | Call | |
 | --- | --- |
-| `GET /internal/usage/{user_id}` | `{"bytes"}`: the exact total Tasks stores for that person |
-| `POST /internal/users/{user_id}/purge` | Deletes everything Tasks holds for that person (account deletion) |
+| `POST /internal/purge` `{user_id}` | Deletes everything Tasks holds for that person (account deletion) |
 
 ## Reminders
 
@@ -198,12 +199,13 @@ Tasks brings no Caddy or Postgres of its own:
 - `deploy/compose.prod.yml` runs `tasks-app` (static files behind a small Caddy with a strict
   CSP, `deploy/app.Caddyfile`) and `tasks-api` on the code stack's network.
 - The shared Caddy (`deploy/shared-caddy.Caddyfile`) routes Tasks' own API paths to
-  `tasks-api`, the account paths (`/api/auth/*`, `/api/account*`, `/api/billing/*`,
-  `/api/me`) to `accounts-api`, `/bugs/*` to Bugsink and everything else to `tasks-app`.
+  `tasks-api`, the account paths (`/api/auth/*`, `/api/account`, `/api/account/*`,
+  `/api/billing`, `/api/billing/*`) to `accounts-api`, `/bugs/*` to Bugsink and everything else to `tasks-app`.
   `/internal/*` is never routed.
 
 On the server, `/opt/prefill-tasks/.env` (mode 600) holds `DATABASE_URL`, `ACCOUNTS_URL`
-and `ACCOUNTS_INTERNAL_SECRET`, plus the optional Bugsink and R2 settings in `.env.example`.
+(default `http://accounts-api:8090`) and `INTERNAL_TOKEN` (the same one the account service
+has), plus the optional Bugsink and R2 settings in `.env.example`.
 
 ```bash
 cd /opt/prefill-tasks && git pull --ff-only

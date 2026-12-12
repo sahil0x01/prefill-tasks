@@ -102,7 +102,7 @@ pub async fn reserve(State(state): State<AppState>, headers: HeaderMap, Json(req
     }
     .await;
     if let Err(e) = written {
-        usage::undo_reserve(&state, user.id, delta);
+        usage::undo_reserve(&state, user.id, delta).await;
         return Err(db_error(e));
     }
     usage::release(&state, user.id, -delta).await;

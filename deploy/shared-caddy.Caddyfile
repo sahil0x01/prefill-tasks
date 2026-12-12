@@ -4,7 +4,7 @@
 # One host, so the shared session cookie and every API are same-origin:
 #   /api/records*, /api/blobs*, /api/health        Tasks' own API (encrypted tasks and files)
 #   /api/reminders*, /api/push/*                   Tasks' reminder times and push devices
-#   /api/auth/*, /api/account*, /api/billing/*, /api/me
+#   /api/auth/*, /api/account*, /api/billing*
 #                                                  the shared prefill account service
 #   /bugs/*       error reports sent from the browser and the API (Bugsink), prefix removed
 #   anything else the app
@@ -17,9 +17,9 @@ tasks.prefill.here {
 		reverse_proxy tasks-api:8080
 	}
 
-	@accounts path /api/auth/* /api/account /api/account/* /api/billing/* /api/me
+	@accounts path /api/auth/* /api/account /api/account/* /api/billing /api/billing/*
 	handle @accounts {
-		reverse_proxy accounts-api:8080
+		reverse_proxy accounts-api:8090
 	}
 
 	handle /api/* {
