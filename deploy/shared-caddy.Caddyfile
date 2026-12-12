@@ -38,7 +38,7 @@ tasks.prefill.here {
 		}
 	}
 
-	@landing_files path /landing-assets/*
+	@landing_files path /landing-assets/* /demo/*
 	handle @landing_files {
 		reverse_proxy tasks-web:80
 	}

@@ -9,7 +9,7 @@
 	root * /srv
 	encode zstd gzip
 
-	@assets path /landing-assets/*
+	@assets path /landing-assets/* /demo/*
 	header @assets Cache-Control "public, max-age=604800"
 
 	header {
