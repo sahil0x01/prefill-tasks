@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PRODUCT as P } from "./content";
 
 export function App() {
@@ -169,18 +169,27 @@ function Header() {
   );
 }
 
-/* ── placeholders ────────────────────────────────────────────────── */
+/* ── hero ────────────────────────────────────────────────────────── */
 
-/** Stands where a recording or a screenshot goes until they're made from the deployed app. */
-function Placeholder({ label, ratio = "aspect-[16/9]" }: { label: string; ratio?: string }) {
+function DemoVideo() {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      v.pause();
+      v.controls = true;
+    } else {
+      v.play().catch(() => (v.controls = true));
+    }
+  }, []);
   return (
-    <div className={`dot-grid grid w-full place-items-center bg-side px-4 text-center ${ratio}`}>
-      <span className="bg-side px-2 font-mono text-[12px] text-muted">{label}</span>
-    </div>
+    <video ref={ref} className="block aspect-[16/9] w-full bg-paper" poster="/demo/hero-poster.jpg" muted loop playsInline preload="metadata" aria-label={P.heroLabel}>
+      <source src="/demo/hero.webm" type="video/webm" />
+      <source src="/demo/hero.mp4" type="video/mp4" />
+    </video>
   );
 }
-
-/* ── hero ────────────────────────────────────────────────────────── */
 
 function Hero() {
   return (
@@ -198,7 +207,7 @@ function Hero() {
         </div>
         <div className="mx-auto mt-14 max-w-[1080px] sm:mt-20">
           <Frame>
-            <Placeholder label="Demo video to come" />
+            <DemoVideo />
           </Frame>
         </div>
       </Container>
@@ -208,7 +217,19 @@ function Hero() {
 
 /* ── tour ────────────────────────────────────────────────────────── */
 
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
 function Tour() {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [now, setNow] = useState(0);
+  const chapters = P.tour.chapters;
+  const current = chapters.reduce((at, c, i) => (now >= c.t - 0.05 ? i : at), 0);
+  const jump = (t: number) => {
+    const v = ref.current;
+    if (!v) return;
+    v.currentTime = t;
+    void v.play().catch(() => {});
+  };
   return (
     <section id="tour" className="border-b border-hair py-20 sm:py-28">
       <Container>
@@ -216,10 +237,39 @@ function Tour() {
           <H2>{P.tour.title}</H2>
           <p className="mt-4 text-[17px] leading-[1.6] text-pretty text-muted">{P.tour.text}</p>
         </div>
-        <div className="reveal">
+        <div className="reveal grid items-start gap-8 lg:grid-cols-[1fr_250px]">
           <Frame>
-            <Placeholder label="Walkthrough video to come" />
+            <video
+              ref={ref}
+              className="block aspect-[16/9] w-full bg-paper"
+              poster="/demo/walkthrough-poster.jpg"
+              controls
+              playsInline
+              preload="none"
+              onTimeUpdate={(e) => setNow(e.currentTarget.currentTime)}
+              aria-label={`A recorded tour of prefill ${P.name}`}
+            >
+              <source src="/demo/walkthrough.webm" type="video/webm" />
+              <source src="/demo/walkthrough.mp4" type="video/mp4" />
+            </video>
           </Frame>
+          <ol aria-label="Chapters" className="grid grid-cols-2 gap-x-4 sm:grid-cols-3 lg:grid-cols-1">
+            {chapters.map((c, i) => (
+              <li key={c.t}>
+                <button
+                  type="button"
+                  onClick={() => jump(c.t)}
+                  aria-current={i === current ? "step" : undefined}
+                  className={`flex w-full items-baseline gap-3 border-l-2 py-1.5 pl-3 text-left text-[14px] transition-colors ${
+                    i === current ? "border-ink font-medium text-ink" : "border-hair text-muted hover:border-ink hover:text-ink"
+                  }`}
+                >
+                  <span className="w-9 shrink-0 font-mono text-[12px] tabular-nums opacity-70">{clock(c.t)}</span>
+                  <span>{c.title}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
         </div>
       </Container>
     </section>
@@ -239,7 +289,7 @@ function Screens() {
           {P.features.items.map((f) => (
             <figure key={f.title} className="reveal">
               <Frame bar={false}>
-                <Placeholder label="Screenshot to come" ratio="aspect-[4/3]" />
+                <img src={f.shot} alt={f.alt} loading="lazy" width={1600} height={900} className="block h-auto w-full" />
               </Frame>
               <figcaption className="mt-4">
                 <span className="block text-[15px] font-medium">{f.title}</span>
