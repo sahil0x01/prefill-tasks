@@ -1,0 +1,164 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #f7f6f2;
+  --color-ink: #0b0b0b;
+  --color-side: #efede7;
+  --color-muted: #5c5952;
+  --color-hair: #d6d3cb;
+
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    scroll-behavior: smooth;
+    scroll-padding-top: 72px;
+  }
+  ::selection {
+    background: var(--color-ink);
+    color: var(--color-paper);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+/* ── Pixel primitives ─────────────────────────────────────────────── */
+
+@utility notch {
+  /* 2-step pixel corners */
+  clip-path: polygon(
+    0 6px, 3px 6px, 3px 3px, 6px 3px, 6px 0,
+    calc(100% - 6px) 0, calc(100% - 6px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 6px, 100% 6px,
+    100% calc(100% - 6px), calc(100% - 3px) calc(100% - 6px), calc(100% - 3px) calc(100% - 3px), calc(100% - 6px) calc(100% - 3px), calc(100% - 6px) 100%,
+    6px 100%, 6px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 6px), 0 calc(100% - 6px)
+  );
+}
+
+@utility notch-sm {
+  clip-path: polygon(
+    0 3px, 3px 3px, 3px 0,
+    calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px,
+    100% calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%,
+    3px 100%, 3px calc(100% - 3px), 0 calc(100% - 3px)
+  );
+}
+
+/* Hard offset shadow that survives clip-path (put it on the wrapper). */
+@utility hard-shadow {
+  filter: drop-shadow(4px 4px 0 var(--color-ink));
+}
+@utility hard-shadow-sm {
+  filter: drop-shadow(2px 2px 0 var(--color-ink));
+}
+
+/* 1-bit dither textures */
+@utility dither-25 {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM2 2h1v1H2z' fill='%230b0b0b'/%3E%3C/svg%3E");
+  background-size: 4px 4px;
+  image-rendering: pixelated;
+}
+@utility dither-50 {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='2' height='2' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM1 1h1v1H1z' fill='%230b0b0b'/%3E%3C/svg%3E");
+  background-size: 4px 4px;
+  image-rendering: pixelated;
+}
+@utility dither-12 {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M1 1h1v1H1z' fill='%230b0b0b'/%3E%3C/svg%3E");
+  background-size: 6px 6px;
+  image-rendering: pixelated;
+}
+@utility dither-lines {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h4v1H0z' fill='%230b0b0b'/%3E%3C/svg%3E");
+  background-size: 4px 4px;
+  image-rendering: pixelated;
+}
+@utility dither-diag {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'%3E%3Cpath d='M0 0h1v1H0zM1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3z' fill='%230b0b0b'/%3E%3C/svg%3E");
+  background-size: 6px 6px;
+  image-rendering: pixelated;
+}
+@utility dot-grid {
+  background-image: radial-gradient(var(--color-hair) 1px, transparent 1.2px);
+  background-size: 16px 16px;
+}
+
+/* Block cursor */
+@utility block-cursor {
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  vertical-align: -0.15em;
+  background: currentColor;
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* Stepped reveal on scroll */
+.reveal {
+  opacity: 0;
+  transform: translateY(8px);
+  transition:
+    opacity 150ms steps(3),
+    transform 150ms steps(3);
+}
+.reveal.is-in {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Pixel button: hard shadow that the button presses down into */
+.px-btn {
+  display: inline-flex;
+  filter: drop-shadow(4px 4px 0 var(--color-ink));
+  transition:
+    transform 100ms steps(2),
+    filter 100ms steps(2);
+}
+.px-btn:has(:enabled):hover {
+  transform: translate(-1px, -1px);
+  filter: drop-shadow(5px 5px 0 var(--color-ink));
+}
+.px-btn:has(:enabled):active {
+  transform: translate(3px, 3px);
+  filter: drop-shadow(1px 1px 0 var(--color-ink));
+}
+.px-btn.on-ink {
+  filter: drop-shadow(4px 4px 0 var(--color-paper));
+}
+.px-btn.on-ink:has(:enabled):hover {
+  filter: drop-shadow(5px 5px 0 var(--color-paper));
+}
+.px-btn.on-ink:has(:enabled):active {
+  filter: drop-shadow(1px 1px 0 var(--color-paper));
+}

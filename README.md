@@ -8,6 +8,7 @@ covers all of them.
 
 | Path | |
 | --- | --- |
+| `apps/landing-web` | The landing page at `/` for visitors (React, Vite, Tailwind v4). `pnpm dev:landing`, on :5187 |
 | `apps/tasks-web` | The Tasks app (React 19, Vite, Tailwind v4). Crypto runs in a Web Worker with libsodium. Installable as a PWA on phones, tablets and desktops |
 | `apps/tasks-api` | Sync and file storage API (Rust, Axum, sqlx, Postgres). No accounts or billing of its own |
 | `apps/prefill-cli` | `prefill`, the command-line app that lets AI agents use your tasks over MCP |

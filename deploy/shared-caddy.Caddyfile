@@ -38,7 +38,23 @@ tasks.prefill.here {
 		}
 	}
 
+	@landing_files path /landing-assets/*
+	handle @landing_files {
+		reverse_proxy tasks-web:80
+	}
+
+	# Visitors without a session cookie see the landing page at "/"; signed-in people see the app.
+	@visitor {
+		path /
+		not header_regexp Cookie (^|;\s*)(prefill_session|session)=
+	}
+	handle @visitor {
+		header Vary Cookie
+		reverse_proxy tasks-web:80
+	}
+
 	handle {
+		header /  Vary Cookie
 		reverse_proxy tasks-app:80
 	}
 }

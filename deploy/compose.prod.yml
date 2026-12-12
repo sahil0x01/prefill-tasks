@@ -20,6 +20,19 @@ x-logging: &logging
 
 services:
   # Service names must be unique on the shared network, hence the tasks- prefix.
+  tasks-web:
+    build:
+      context: ..
+      dockerfile: apps/landing-web/Dockerfile
+    image: prefill-tasks-web:local
+    restart: unless-stopped
+    logging: *logging
+    networks:
+      shared:
+        aliases: [tasks-web]
+    security_opt:
+      - no-new-privileges:true
+
   tasks-app:
     build:
       context: ..

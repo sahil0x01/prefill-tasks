@@ -3,6 +3,8 @@
   "private": true,
   "packageManager": "pnpm@12.21.0",
   "scripts": {
+    "dev:landing": "pnpm --filter @prefill/landing-web dev",
+    "build:landing": "pnpm --filter @prefill/landing-web build",
     "dev": "pnpm --filter @prefill/tasks-web dev",
     "build": "pnpm --filter @prefill/tasks-web build",
     "test": "pnpm --filter @prefill/tasks-web test"
